@@ -160,14 +160,13 @@ impl RingWriter {
                 }
             }
             Some(e) => {
-                // stuck or failed: a new one takes over. This one is finished
-                // on the side, it may never return
+                // stuck or failed: a new one takes over. This one is given
+                // up on as it is: shutting down an encoder in that state
+                // crashed blinker in NVIDIA's code
                 log::error(format!("replay: the encoder ({}) stopped working, a new one takes over", e.name));
                 *self.enc.lock().unwrap() = None;
                 *self.tried.lock().unwrap() = Instant::now() - RETRY;
-                std::thread::spawn(move || {
-                    e.finish(Duration::from_secs(5));
-                });
+                e.abandon();
             }
             None => {
                 let mut tried = self.tried.lock().unwrap();

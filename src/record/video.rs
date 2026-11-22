@@ -55,6 +55,31 @@ pub struct Gpu {
 unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
 
+/// The card does our little work first. A game takes it whole, and what we
+/// give it (a frame to turn into the encoder's format, the encoder's own
+/// copy of it) waited behind the game's frames: the encoder got a frame now
+/// and then, looked stuck, and in a game at 144 fps the replay had holes.
+/// As OBS does: the process's GPU priority class up, and the device's.
+fn ahead_of_games(device: &ID3D11Device) {
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn D3DKMTSetProcessSchedulingPriorityClass(process: windows::Win32::Foundation::HANDLE, class: i32) -> i32;
+    }
+    const HIGH: i32 = 4;
+    unsafe {
+        let r = device.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice>().and_then(|d| d.SetGPUThreadPriority(7));
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let class = D3DKMTSetProcessSchedulingPriorityClass(windows::Win32::System::Threading::GetCurrentProcess(), HIGH);
+            crate::config::log::info(format!(
+                "gpu: priority {}, class {}",
+                if r.is_ok() { "raised".to_string() } else { format!("not raised ({:?})", r.err().map(|e| e.code())) },
+                if class == 0 { "high".to_string() } else { format!("unchanged (0x{class:08x})") }
+            ));
+        });
+    }
+}
+
 impl Gpu {
     pub fn new() -> Result<Self> {
         unsafe {
@@ -76,6 +101,7 @@ impl Gpu {
             if let Ok(mt) = device.cast::<ID3D11Multithread>() {
                 let _ = mt.SetMultithreadProtected(true);
             }
+            ahead_of_games(&device);
             Ok(Self { device, context: context.unwrap() })
         }
     }

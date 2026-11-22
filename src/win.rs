@@ -30,16 +30,52 @@ pub fn wide(s: &str) -> Vec<u16> {
 }
 
 /// A crash in native code (an access violation and the like) writes its
-/// code and where in blinker.exe it happened into the log, then goes on as
-/// it would (Windows' report, the process ends).
+/// code, the module and place it happened in, and the modules the stack goes
+/// through into the log, then goes on as it would (Windows' report, the
+/// process ends).
 pub fn log_native_crashes() {
     use windows_sys::Win32::System::Diagnostics::Debug::{EXCEPTION_POINTERS, SetUnhandledExceptionFilter};
+    use windows_sys::Win32::System::LibraryLoader::{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW};
+    /// "module.dll+0x1234", or None outside any module.
+    unsafe fn place(addr: usize) -> Option<(String, usize)> {
+        unsafe {
+            let mut m = null_mut();
+            if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, addr as *const u16, &mut m) == 0 {
+                return None;
+            }
+            let mut buf = [0u16; 260];
+            let n = GetModuleFileNameW(m, buf.as_mut_ptr(), buf.len() as u32) as usize;
+            let path = String::from_utf16_lossy(&buf[..n]);
+            let name = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string();
+            Some((name, addr - m as usize))
+        }
+    }
     unsafe extern "system" fn on_crash(info: *const EXCEPTION_POINTERS) -> i32 {
         unsafe {
             let rec = if info.is_null() { null_mut() } else { (*info).ExceptionRecord };
             let (code, addr) = if rec.is_null() { (0, 0) } else { ((*rec).ExceptionCode as u32, (*rec).ExceptionAddress as usize) };
-            let base = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null()) as usize;
-            crate::config::log::error(format!("crash: exception 0x{code:08x} at blinker.exe+0x{:x}", addr.wrapping_sub(base)));
+            let at = place(addr).map(|(m, off)| format!("{m}+0x{off:x}")).unwrap_or_else(|| format!("0x{addr:x}"));
+            // the modules on the stack: whose work it was (a driver's, say)
+            let mut through: Vec<String> = Vec::new();
+            #[cfg(target_arch = "x86_64")]
+            if !info.is_null() && !(*info).ContextRecord.is_null() {
+                let sp = (*(*info).ContextRecord).Rsp as usize;
+                let (mut low, mut high) = (0usize, 0usize);
+                windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut high);
+                let words = if sp >= low && sp < high { ((high - sp) / 8).min(256) } else { 0 };
+                let sp = sp as *const usize;
+                for i in 0..words {
+                    if let Some((m, _)) = place(sp.add(i).read_volatile())
+                        && !through.contains(&m)
+                    {
+                        through.push(m);
+                    }
+                    if through.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+            crate::config::log::error(format!("crash: exception 0x{code:08x} at {at}, stack through {}", through.join(", ")));
         }
         0 // EXCEPTION_CONTINUE_SEARCH
     }

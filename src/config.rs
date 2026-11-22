@@ -1023,4 +1023,28 @@ mod log_tests {
         let line = text.lines().rev().find(|l| l.contains(&mark)).expect("the panic's line");
         assert!(line.contains("[") && line.contains("test]") && line.contains("crash: panic in thread log-test at src"), "{line}");
     }
+
+    /// A crash in native code leaves its module and the modules on the
+    /// stack in the log (a child process crashes on purpose).
+    #[cfg(windows)]
+    #[test]
+    fn native_crash_is_logged() {
+        if std::env::var("BLINKER_CRASH_CHILD").is_ok() {
+            super::log::start("crash-test");
+            crate::win::log_native_crashes();
+            unsafe { std::ptr::null_mut::<u32>().write_volatile(1) };
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "config::log_tests::native_crash_is_logged", "--nocapture"])
+            .env("BLINKER_CRASH_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        let pid_mark = "crash-test] error: crash: exception 0xc0000005 at ";
+        let text = std::fs::read_to_string(super::log::path()).unwrap();
+        let line = text.lines().rev().find(|l| l.contains(pid_mark)).expect("the crash's line");
+        let exe = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_string();
+        assert!(line.contains(&format!("at {exe}+0x")) && line.contains(", stack through ") && line.contains("ntdll.dll"), "{line}");
+    }
 }

@@ -2,6 +2,26 @@
 
 Each version's section has a Russian half, `---`, then an English one: the app shows the one of its language, and GitHub's release notes (and the Discord note) are the English half (`.github/workflows/release.yml`).
 
+## 0.4.9
+
+**Запись и повтор**
+- Windows: blinker больше не падает во время игры с включённым повтором. Когда игра занимает видеокарту целиком, кодировщик повтора получал её время урывками, blinker принимал его за зависший, заменял новым и выключал старый, а у того в драйвере NVIDIA ещё оставалась своя работа: она натыкалась на освобождённую память и роняла весь blinker. Теперь зависшим считается только кодировщик, который совсем замолчал, а такой не выключается вовсе.
+- Работа blinker на видеокарте идёт с повышенным приоритетом, как у OBS: кадры для повтора меньше ждут за кадрами игры. Если игра всё же выжимает видеокарту полностью, в повторе пропадают отдельные кадры, но blinker не падает.
+- Кадры попадают в кодировщик через небольшой набор текстур, которые используются по кругу, а не через новую текстуру на каждый кадр.
+
+**Журнал**
+- Если blinker упал в системном коде, в журнале теперь видно, в каком модуле это случилось и через какие модули шёл вызов (например, через драйвер видеокарты). Раньше там был бессмысленный адрес.
+
+---
+
+**Recording and replay**
+- Windows: blinker no longer crashes during a game with the replay on. With a game taking the whole graphics card, the replay's encoder got its time in bits, blinker took it for stuck, put a new one in its place and shut the old one down, while that one still had work of its own queued in NVIDIA's driver: it ran into freed memory and took blinker down. Now only an encoder that has gone completely silent counts as stuck, and that one is never shut down.
+- blinker's work on the graphics card runs at a raised priority, as OBS does: the replay's frames wait less behind the game's. When a game still takes the card whole, the replay loses some frames, but blinker doesn't crash.
+- Frames go into the encoder through a small set of textures used in turn, not a new texture for every frame.
+
+**Log**
+- When blinker crashes in system code, the log now says in which module and through which modules the call went (a graphics driver, say). It used to give a meaningless address.
+
 ## 0.4.8
 
 **Захват**

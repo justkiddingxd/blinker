@@ -658,7 +658,7 @@ mod tests {
         let (Ok(dir), Ok(secs)) = (std::env::var("BLINKER_TEST_RECORD"), std::env::var("BLINKER_TEST_SOAK")) else { return };
         let secs: u64 = secs.parse().unwrap();
         crate::media::mark_main_thread();
-        let mut cfg = crate::config::Config { save_dir: dir.into(), ..Default::default() };
+        let mut cfg = crate::config::Config { save_dir: std::path::Path::new(&dir).join("replay_soak"), ..Default::default() };
         cfg.replay_secs = 30;
         cfg.replay_mic = false;
         cfg.rec_mic = false;
@@ -696,7 +696,7 @@ mod tests {
     fn replay_and_recording() {
         let Ok(dir) = std::env::var("BLINKER_TEST_RECORD") else { return };
         crate::media::mark_main_thread();
-        let mut cfg = crate::config::Config { save_dir: dir.into(), ..Default::default() };
+        let mut cfg = crate::config::Config { save_dir: std::path::Path::new(&dir).join("replay_and_recording"), ..Default::default() };
         cfg.replay_secs = 10;
         cfg.replay_mic = false;
         cfg.rec_mic = false;
@@ -724,7 +724,7 @@ mod tests {
     fn replay_smoke() {
         let Ok(dir) = std::env::var("BLINKER_TEST_RECORD") else { return };
         crate::media::mark_main_thread();
-        let mut cfg = crate::config::Config { save_dir: dir.into(), ..Default::default() };
+        let mut cfg = crate::config::Config { save_dir: std::path::Path::new(&dir).join("replay_smoke"), ..Default::default() };
         cfg.replay_secs = 10;
         cfg.replay_mic = false;
         cfg.replay_desktop_audio = true;

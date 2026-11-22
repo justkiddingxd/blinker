@@ -504,7 +504,7 @@ mod tests {
     fn record_smoke() {
         let Ok(dir) = std::env::var("BLINKER_TEST_RECORD") else { return };
         crate::media::mark_main_thread();
-        let mut cfg = crate::config::Config { save_dir: dir.into(), ..Default::default() };
+        let mut cfg = crate::config::Config { save_dir: std::path::Path::new(&dir).join("record_smoke"), ..Default::default() };
         cfg.rec_mic = false;
         cfg.rec_desktop_audio = true;
         let mon = crate::win::monitors()[0];
@@ -531,7 +531,7 @@ mod tests {
     fn record_hevc_native() {
         let Ok(dir) = std::env::var("BLINKER_TEST_RECORD") else { return };
         crate::media::mark_main_thread();
-        let mut cfg = crate::config::Config { save_dir: dir.into(), ..Default::default() };
+        let mut cfg = crate::config::Config { save_dir: std::path::Path::new(&dir).join("record_hevc_native"), ..Default::default() };
         cfg.rec_mic = false;
         cfg.rec_desktop_audio = false;
         cfg.rec_codec = crate::config::VideoCodec::Hevc;
@@ -562,7 +562,7 @@ mod window_test {
     fn record_window() {
         let (Ok(dir), Ok(h)) = (std::env::var("BLINKER_TEST_RECORD"), std::env::var("BLINKER_TEST_WINDOW")) else { return };
         crate::media::mark_main_thread();
-        let mut cfg = crate::config::Config { save_dir: dir.into(), ..Default::default() };
+        let mut cfg = crate::config::Config { save_dir: std::path::Path::new(&dir).join("record_window"), ..Default::default() };
         cfg.rec_mic = false;
         cfg.rec_desktop_audio = false;
         let hwnd: isize = h.parse().unwrap();

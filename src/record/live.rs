@@ -10,6 +10,15 @@
 //! Nothing here can hold up the frame pacer: frames wait in a short queue
 //! that the encoder's own threads take from, and when it's full (the encoder
 //! is behind or stuck) a new frame is dropped.
+//!
+//! Frames go in through a small pool of textures that come back once the
+//! encoder is done with them: NVIDIA's takes a new texture for a new one to
+//! register, ever slower, until it takes almost nothing (a game at 144 fps
+//! made it look stuck every few minutes).
+//!
+//! An encoder that's done with is let go of only a while later, and one that
+//! hung never: work of its own still queued in Media Foundation would land
+//! in freed memory (blinker crashed in NVIDIA's code after a replacement).
 
 use super::encoder::{Codec, VideoSpec, set_size};
 use super::video::Gpu;
@@ -19,7 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4};
@@ -27,10 +36,13 @@ use windows::core::{Error, Interface, PWSTR, Result};
 
 /// Frames waiting for the encoder, at most.
 const QUEUE: usize = 4;
-/// Frames in it without anything coming out: it's stuck or far behind.
-const IN_FLIGHT: u64 = 16;
-/// No packet for this long with frames in it: stuck.
+/// Textures in the pool: the queue's, the encoder's own and some spare.
+const POOL: u32 = 20;
+/// Frames waiting and not a word from the encoder for this long: stuck.
 const STALL: Duration = Duration::from_secs(10);
+/// How long a finished encoder is held on to before it's shut down (while
+/// held it still takes one of the card's few encoder sessions).
+const LINGER: Duration = Duration::from_secs(3);
 
 /// One piece of the compressed stream.
 pub struct Packet {
@@ -139,24 +151,9 @@ impl Converter {
         }
     }
 
-    /// `src` (BGRA) as a new NV12 texture.
-    fn convert(&self, gpu: &Gpu, src: &ID3D11Texture2D, w: u32, h: u32) -> Result<ID3D11Texture2D> {
+    /// `src` (BGRA) into `dst` (NV12, slice `slice` of it).
+    fn convert(&self, src: &ID3D11Texture2D, dst: &ID3D11Texture2D, slice: u32) -> Result<()> {
         unsafe {
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: w,
-                Height: h,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_NV12,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_VIDEO_ENCODER.0) as u32,
-                CPUAccessFlags: 0,
-                MiscFlags: 0,
-            };
-            let mut dst = None;
-            gpu.device.CreateTexture2D(&desc, None, Some(&mut dst))?;
-            let dst = dst.unwrap();
             let mut iv = None;
             let idesc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
                 FourCC: 0,
@@ -165,17 +162,25 @@ impl Converter {
             };
             self.video.CreateVideoProcessorInputView(src, &self.enumerator, &idesc, Some(&mut iv))?;
             let mut ov = None;
-            let odesc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-                ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
+            let odesc = if slice == 0 {
+                D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                    ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
+                }
+            } else {
+                D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                    ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2DARRAY,
+                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                        Texture2DArray: D3D11_TEX2D_ARRAY_VPOV { MipSlice: 0, FirstArraySlice: slice, ArraySize: 1 },
+                    },
+                }
             };
-            self.video.CreateVideoProcessorOutputView(&dst, &self.enumerator, &odesc, Some(&mut ov))?;
+            self.video.CreateVideoProcessorOutputView(dst, &self.enumerator, &odesc, Some(&mut ov))?;
             let stream = D3D11_VIDEO_PROCESSOR_STREAM { Enable: true.into(), pInputSurface: std::mem::ManuallyDrop::new(iv), ..Default::default() };
             let mut streams = [stream];
             let r = self.context.VideoProcessorBlt(&self.processor, ov.as_ref(), 0, &streams);
             std::mem::ManuallyDrop::drop(&mut streams[0].pInputSurface);
-            r?;
-            Ok(dst)
+            r
         }
     }
 }
@@ -191,8 +196,10 @@ struct Shared {
     wake: Condvar,
     submitted: AtomicU64,
     came_out: AtomicU64,
-    /// When the last packet came out.
-    last_out: Mutex<Instant>,
+    /// When the encoder last said anything (wants a frame, has a packet).
+    last_event: Mutex<Instant>,
+    /// Since when no frame could be given to it (queue full, pool empty).
+    blocked: Mutex<Option<Instant>>,
     failed: AtomicBool,
     finished: Mutex<bool>,
     finished_cv: Condvar,
@@ -213,8 +220,10 @@ struct Queue {
 pub struct LiveEncoder {
     shared: Arc<Shared>,
     activate: IMFActivate,
+    /// The textures frames go in through.
+    pool: IMFVideoSampleAllocatorEx,
+    manager: IMFDXGIDeviceManager,
     converter: Converter,
-    gpu: Arc<Gpu>,
     spec: VideoSpec,
     /// The stream as the encoder describes it (what the MP4 needs).
     out_type: IMFMediaType,
@@ -297,6 +306,17 @@ impl LiveEncoder {
             mft.SetInputType(input, &inp, 0)?;
             let out_type = mft.GetOutputCurrentType(output)?;
 
+            let mut raw = std::ptr::null_mut();
+            MFCreateVideoSampleAllocatorEx(&IMFVideoSampleAllocatorEx::IID, &mut raw)?;
+            let pool = IMFVideoSampleAllocatorEx::from_raw(raw);
+            pool.SetDirectXManager(&mgr)?;
+            let mut pattrs = None;
+            MFCreateAttributes(&mut pattrs, 2)?;
+            let pattrs = pattrs.unwrap();
+            pattrs.SetUINT32(&MF_SA_D3D11_BINDFLAGS, (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_VIDEO_ENCODER.0) as u32)?;
+            pattrs.SetUINT32(&MF_SA_D3D11_USAGE, D3D11_USAGE_DEFAULT.0 as u32)?;
+            pool.InitializeSampleAllocatorEx(POOL, POOL, &pattrs, &inp)?;
+
             let info = mft.GetOutputStreamInfo(output)?;
             let own = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32 != 0;
             let own_size = (!own).then_some(info.cbSize.max(v.width * v.height * 2));
@@ -314,15 +334,17 @@ impl LiveEncoder {
                     wake: Condvar::new(),
                     submitted: AtomicU64::new(0),
                     came_out: AtomicU64::new(0),
-                    last_out: Mutex::new(Instant::now()),
+                    last_event: Mutex::new(Instant::now()),
+                    blocked: Mutex::new(None),
                     failed: AtomicBool::new(false),
                     finished: Mutex::new(false),
                     finished_cv: Condvar::new(),
                     dropped: AtomicU64::new(0),
                 }),
                 activate: activate.clone(),
+                pool,
+                manager: mgr,
                 converter,
-                gpu: gpu.clone(),
                 spec: *v,
                 out_type,
                 name: name.to_string(),
@@ -357,38 +379,50 @@ impl LiveEncoder {
     /// behind. Never waits for it.
     pub fn write(&self, tex: &ID3D11Texture2D, t: i64, dur: i64) {
         let s = &self.shared;
-        let behind = s.submitted.load(Ordering::SeqCst).saturating_sub(s.came_out.load(Ordering::SeqCst)) >= IN_FLIGHT;
-        if behind || s.queue.lock().unwrap().frames.len() >= QUEUE {
+        let blocked = || {
             s.dropped.fetch_add(1, Ordering::Relaxed);
-            return;
+            s.blocked.lock().unwrap().get_or_insert_with(Instant::now);
+        };
+        if s.queue.lock().unwrap().frames.len() >= QUEUE {
+            return blocked();
         }
-        let sample = (|| -> Result<IMFSample> {
+        // a texture of the pool; none free: the encoder still has them all
+        let sample = match unsafe { self.pool.AllocateSample() } {
+            Ok(x) => x,
+            Err(e) if e.code() == MF_E_SAMPLEALLOCATOR_EMPTY => return blocked(),
+            Err(e) => {
+                log::error(format!("video encoder: a texture: {e}"));
+                return blocked();
+            }
+        };
+        let filled = (|| -> Result<()> {
             unsafe {
-                let nv12 = self.converter.convert(&self.gpu, tex, self.spec.width, self.spec.height)?;
-                let buf = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &nv12, 0, false)?;
-                buf.SetCurrentLength(buf.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
-                let sample = MFCreateSample()?;
-                sample.AddBuffer(&buf)?;
+                let dx: IMFDXGIBuffer = sample.GetBufferByIndex(0)?.cast()?;
+                let mut raw = std::ptr::null_mut();
+                dx.GetResource(&ID3D11Texture2D::IID, &mut raw)?;
+                let nv12 = ID3D11Texture2D::from_raw(raw);
+                self.converter.convert(tex, &nv12, dx.GetSubresourceIndex()?)?;
                 sample.SetSampleTime(t)?;
                 sample.SetSampleDuration(dur.max(1))?;
-                Ok(sample)
+                Ok(())
             }
         })();
-        match sample {
-            Ok(sample) => {
+        match filled {
+            Ok(()) => {
                 s.queue.lock().unwrap().frames.push_back(sample);
+                *s.blocked.lock().unwrap() = None;
                 s.wake.notify_all();
             }
             Err(e) => log::error(format!("video encoder: a frame: {e}")),
         }
     }
 
-    /// It reported an error, or has frames and gives nothing back: of no
-    /// more use (a new one takes over).
+    /// It reported an error, or frames have waited for it a long time while
+    /// it said nothing: of no more use (a new one takes over).
     pub fn broken(&self) -> bool {
         let s = &self.shared;
         s.failed.load(Ordering::SeqCst)
-            || (s.submitted.load(Ordering::SeqCst) > s.came_out.load(Ordering::SeqCst) && s.last_out.lock().unwrap().elapsed() > STALL)
+            || (s.blocked.lock().unwrap().is_some_and(|b| b.elapsed() > STALL) && s.last_event.lock().unwrap().elapsed() > STALL)
     }
 
     /// Frames dropped so far because the encoder was behind.
@@ -401,9 +435,7 @@ impl LiveEncoder {
     /// True if it finished.
     pub fn finish(&self, within: Duration) -> bool {
         if !self.started.load(Ordering::SeqCst) {
-            unsafe {
-                let _ = self.activate.ShutdownObject();
-            }
+            bury(self.remains(), Some(Duration::ZERO));
             return true;
         }
         let s = &self.shared;
@@ -419,12 +451,77 @@ impl LiveEncoder {
         if ok {
             unsafe {
                 let _ = s.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
-                let _ = self.activate.ShutdownObject();
             }
+            bury(self.remains(), Some(LINGER));
         } else {
+            // its threads may still be inside it, and it may wake up: kept
+            // for good, never shut down
             log::error(format!("video encoder: {} didn't finish in {} s, left behind", self.name, within.as_secs()));
+            bury(self.remains(), None);
         }
         ok
+    }
+
+    /// Given up on (it stopped working): no more frames, and it's never shut
+    /// down or let go of. Its driver may still have work of its own queued
+    /// that would run into freed memory.
+    pub fn abandon(&self) {
+        let s = &self.shared;
+        s.failed.store(true, Ordering::SeqCst);
+        s.queue.lock().unwrap().frames.clear();
+        s.wake.notify_all();
+        bury(self.remains(), None);
+        let n = GRAVE.lock().unwrap().iter().filter(|(at, _)| at.is_none()).count();
+        log::info(format!("video encoder: {} given up on ({n} so far, kept as they are)", self.name));
+    }
+
+    fn remains(&self) -> Remains {
+        Remains { shared: self.shared.clone(), activate: self.activate.clone(), pool: self.pool.clone(), manager: self.manager.clone() }
+    }
+}
+
+/// What an encoder that's done with leaves: held on to, then shut down.
+struct Remains {
+    shared: Arc<Shared>,
+    activate: IMFActivate,
+    pool: IMFVideoSampleAllocatorEx,
+    manager: IMFDXGIDeviceManager,
+}
+
+unsafe impl Send for Remains {}
+
+impl Remains {
+    fn shut(self) {
+        unsafe {
+            let _ = self.pool.UninitializeSampleAllocator();
+            let _ = self.activate.ShutdownObject();
+        }
+        drop(self.manager);
+        drop(self.shared);
+    }
+}
+
+/// Encoders held on to: until when (None: for good).
+static GRAVE: Mutex<Vec<(Option<Instant>, Remains)>> = Mutex::new(Vec::new());
+
+/// `r` is shut down and let go of after `wait` (None: never). Those whose
+/// time came go now.
+fn bury(r: Remains, wait: Option<Duration>) {
+    GRAVE.lock().unwrap().push((wait.map(|w| Instant::now() + w), r));
+    if let Some(w) = wait {
+        std::thread::spawn(move || {
+            std::thread::sleep(w);
+            let now = Instant::now();
+            let due = {
+                let mut g = GRAVE.lock().unwrap();
+                let (due, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut *g).into_iter().partition(|(at, _)| at.is_some_and(|at| at <= now));
+                *g = keep;
+                due
+            };
+            for (_, r) in due {
+                r.shut();
+            }
+        });
     }
 }
 
@@ -487,6 +584,7 @@ fn events(s: &Shared, fallback: i64, mut sink: impl FnMut(Packet)) {
             }
         };
         let kind = unsafe { event.GetType() }.unwrap_or(0);
+        *s.last_event.lock().unwrap() = Instant::now();
         if kind == METransformNeedInput.0 as u32 {
             s.queue.lock().unwrap().need += 1;
             s.wake.notify_all();
@@ -494,7 +592,6 @@ fn events(s: &Shared, fallback: i64, mut sink: impl FnMut(Packet)) {
             match take_output(s, fallback) {
                 Ok(Some(p)) => {
                     s.came_out.fetch_add(1, Ordering::SeqCst);
-                    *s.last_out.lock().unwrap() = Instant::now();
                     sink(p);
                 }
                 Ok(None) => {}
@@ -588,6 +685,14 @@ mod tests {
     use super::*;
     use crate::record::encoder::{Encoder, HNS};
 
+    /// One test at a time on the card's encoder: they count frames and
+    /// handles, which another one running alongside would throw off.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    fn one() -> std::sync::MutexGuard<'static, ()> {
+        ONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn spec(w: u32, h: u32, codec: Codec) -> VideoSpec {
         VideoSpec { width: w, height: h, fps: 60, bitrate: 6_000_000, codec, quality: Some(60), keyframe_secs: 1 }
     }
@@ -604,6 +709,7 @@ mod tests {
     /// The encoder is never Microsoft's D3D12 one.
     #[test]
     fn picks_the_vendors() {
+        let _one = one();
         crate::media::startup();
         let gpu = Arc::new(Gpu::new().unwrap());
         for codec in [Codec::H264, Codec::Hevc] {
@@ -621,6 +727,7 @@ mod tests {
     /// length and colors. H.264 and H.265, small and HD.
     #[test]
     fn encodes_a_file() {
+        let _one = one();
         crate::media::startup();
         for (codec, name, w, h) in [(Codec::H264, "h264", 640, 360), (Codec::H264, "h264", 1920, 1080), (Codec::Hevc, "hevc", 640, 360), (Codec::Hevc, "hevc", 1920, 1080)] {
             let gpu = Arc::new(Gpu::new().unwrap());
@@ -665,6 +772,7 @@ mod tests {
     /// stay put while frames go through.
     #[test]
     fn stays_open_without_leaking() {
+        let _one = one();
         crate::media::startup();
         let gpu = Arc::new(Gpu::new().unwrap());
         let Ok(enc) = LiveEncoder::open(&gpu, &spec(1280, 720, Codec::H264)) else { return };
@@ -693,6 +801,36 @@ mod tests {
         let after = handles();
         assert!(got.load(Ordering::SeqCst) > 200, "packets: {}", got.load(Ordering::SeqCst));
         assert!(after <= before + 8, "handles {before} → {after}");
+        assert!(!enc.broken());
+        assert!(enc.finish(Duration::from_secs(5)));
+    }
+
+    /// 144 fps in 1080p, frames 100 ns apart included: a packet for every
+    /// frame it took, and every frame either taken or counted as dropped.
+    #[test]
+    fn keeps_up_at_144() {
+        let _one = one();
+        crate::media::startup();
+        let gpu = Arc::new(Gpu::new().unwrap());
+        let v = VideoSpec { width: 1920, height: 1080, fps: 144, bitrate: 20_000_000, codec: Codec::H264, quality: Some(70), keyframe_secs: 2 };
+        let Ok(enc) = LiveEncoder::open(&gpu, &v) else { return };
+        enc.start(|_| {});
+        let texs: Vec<_> = (0..8u8).map(|i| solid(&gpu, 1920, 1080, [i * 30, 255 - i * 30, i * 10, 255])).collect();
+        let iv = HNS / 144;
+        let mut t = 0i64;
+        for i in 0..900 {
+            t += if i >= 600 && i % 2 == 1 { 1 } else { iv };
+            enc.write(&texs[i % 8], t, iv);
+            std::thread::sleep(Duration::from_micros(6900));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let s = &enc.shared;
+        let (inp, out) = (s.submitted.load(Ordering::SeqCst), s.came_out.load(Ordering::SeqCst));
+        // a game on the same card takes it first: frames are dropped then,
+        // but never does the encoder look stuck or lose what it took
+        eprintln!("{inp} in, {out} out, {} dropped", enc.dropped());
+        assert_eq!(inp + enc.dropped(), 900);
+        assert_eq!(inp, out);
         assert!(!enc.broken());
         assert!(enc.finish(Duration::from_secs(5)));
     }
