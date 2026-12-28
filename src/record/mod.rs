@@ -120,6 +120,18 @@ impl VideoOut {
         }
     }
 
+    /// What it is and its encoder's counts, for the log.
+    fn counts(&self) -> String {
+        match self {
+            VideoOut::File(_) => "file".into(),
+            VideoOut::Replay(_) => "replay (segments)".into(),
+            #[cfg(windows)]
+            VideoOut::Live(e) => format!("recording, {}", e.counts()),
+            #[cfg(windows)]
+            VideoOut::Ring(r) => format!("replay, {}", r.counts()),
+        }
+    }
+
     /// Housekeeping between frames (replay: drop old segments).
     fn maintain(&self, now: i64, _last: Option<&Frame>) {
         if let VideoOut::Replay(s) = self {

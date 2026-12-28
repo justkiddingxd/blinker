@@ -204,6 +204,8 @@ struct Shared {
     finished: Mutex<bool>,
     finished_cv: Condvar,
     dropped: AtomicU64,
+    /// Of those, for want of a free texture in the pool.
+    dropped_pool: AtomicU64,
 }
 
 unsafe impl Send for Shared {}
@@ -340,6 +342,7 @@ impl LiveEncoder {
                     finished: Mutex::new(false),
                     finished_cv: Condvar::new(),
                     dropped: AtomicU64::new(0),
+                    dropped_pool: AtomicU64::new(0),
                 }),
                 activate: activate.clone(),
                 pool,
@@ -389,7 +392,10 @@ impl LiveEncoder {
         // a texture of the pool; none free: the encoder still has them all
         let sample = match unsafe { self.pool.AllocateSample() } {
             Ok(x) => x,
-            Err(e) if e.code() == MF_E_SAMPLEALLOCATOR_EMPTY => return blocked(),
+            Err(e) if e.code() == MF_E_SAMPLEALLOCATOR_EMPTY => {
+                s.dropped_pool.fetch_add(1, Ordering::Relaxed);
+                return blocked();
+            }
             Err(e) => {
                 log::error(format!("video encoder: a texture: {e}"));
                 return blocked();
@@ -428,6 +434,20 @@ impl LiveEncoder {
     /// Frames dropped so far because the encoder was behind.
     pub fn dropped(&self) -> u64 {
         self.shared.dropped.load(Ordering::Relaxed)
+    }
+
+    /// Its counts so far, for the log: frames taken, packets out, dropped
+    /// (of them, for want of a texture), last word from it.
+    pub fn counts(&self) -> String {
+        let s = &self.shared;
+        format!(
+            "encoder took {}, gave {}, dropped {} ({} for want of a texture), last word {:.1} s ago",
+            s.submitted.load(Ordering::Relaxed),
+            s.came_out.load(Ordering::Relaxed),
+            s.dropped.load(Ordering::Relaxed),
+            s.dropped_pool.load(Ordering::Relaxed),
+            s.last_event.lock().unwrap().elapsed().as_secs_f32()
+        )
     }
 
     /// Everything still in it comes out through the sink. Waits `within` at

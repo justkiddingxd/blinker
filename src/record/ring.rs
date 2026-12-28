@@ -104,6 +104,10 @@ pub struct RingWriter {
     budget: usize,
     tried: Mutex<Instant>,
     said_dropped: Mutex<Instant>,
+    /// A new encoder is being opened on the side.
+    opening: std::sync::atomic::AtomicBool,
+    /// Finished: an encoder opened on the side after it isn't used.
+    closed: std::sync::atomic::AtomicBool,
 }
 
 unsafe impl Send for RingWriter {}
@@ -123,6 +127,8 @@ impl RingWriter {
             budget: budget(),
             tried: Mutex::new(Instant::now()),
             said_dropped: Mutex::new(Instant::now()),
+            opening: std::sync::atomic::AtomicBool::new(false),
+            closed: std::sync::atomic::AtomicBool::new(false),
         });
         writer.attach(enc);
         Some((writer, taken))
@@ -148,7 +154,7 @@ impl RingWriter {
         self.keep.store(secs as i64 * HNS, Ordering::SeqCst);
     }
 
-    pub fn write_video(&self, tex: &Frame, t: i64, dur: i64) {
+    pub fn write_video(self: &Arc<Self>, tex: &Frame, t: i64, dur: i64) {
         let cur = self.enc.lock().unwrap().clone();
         match cur {
             Some(e) if !e.broken() => {
@@ -169,15 +175,35 @@ impl RingWriter {
                 e.abandon();
             }
             None => {
+                // opened on the side: under a game that took up to 24 s,
+                // and the frames of everything else waited
                 let mut tried = self.tried.lock().unwrap();
-                if tried.elapsed() >= RETRY {
+                if tried.elapsed() >= RETRY && !self.opening.swap(true, Ordering::SeqCst) {
                     *tried = Instant::now();
                     drop(tried);
-                    if let Some((enc, _)) = live::open_ladder(&self.gpu, &self.spec) {
-                        self.attach(enc);
-                    }
+                    let me = self.clone();
+                    std::thread::spawn(move || {
+                        crate::media::startup();
+                        let t0 = Instant::now();
+                        if let Some((enc, _)) = live::open_ladder(&me.gpu, &me.spec) {
+                            log::info(format!("replay: a new encoder took {:.1} s to open", t0.elapsed().as_secs_f32()));
+                            if me.closed.load(Ordering::SeqCst) {
+                                enc.finish(Duration::from_secs(1));
+                            } else {
+                                me.attach(enc);
+                            }
+                        }
+                        me.opening.store(false, Ordering::SeqCst);
+                    });
                 }
             }
+        }
+    }
+
+    pub fn counts(&self) -> String {
+        match self.enc.lock().unwrap().as_ref() {
+            Some(e) => e.counts(),
+            None => "no encoder".into(),
         }
     }
 
@@ -192,6 +218,7 @@ impl RingWriter {
     }
 
     pub fn finish(&self) {
+        self.closed.store(true, Ordering::SeqCst);
         if let Some(e) = self.enc.lock().unwrap().take() {
             e.finish(Duration::from_secs(3));
         }

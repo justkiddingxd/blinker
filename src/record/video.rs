@@ -61,20 +61,13 @@ unsafe impl Sync for Gpu {}
 /// and then, looked stuck, and in a game at 144 fps the replay had holes.
 /// As OBS does: the process's GPU priority class up, and the device's.
 fn ahead_of_games(device: &ID3D11Device) {
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn D3DKMTSetProcessSchedulingPriorityClass(process: windows::Win32::Foundation::HANDLE, class: i32) -> i32;
-    }
-    const HIGH: i32 = 4;
     unsafe {
         let r = device.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice>().and_then(|d| d.SetGPUThreadPriority(7));
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            let class = D3DKMTSetProcessSchedulingPriorityClass(windows::Win32::System::Threading::GetCurrentProcess(), HIGH);
             crate::config::log::info(format!(
-                "gpu: priority {}, class {}",
-                if r.is_ok() { "raised".to_string() } else { format!("not raised ({:?})", r.err().map(|e| e.code())) },
-                if class == 0 { "high".to_string() } else { format!("unchanged (0x{class:08x})") }
+                "gpu: priority {}",
+                if r.is_ok() { "raised".to_string() } else { format!("not raised ({:?})", r.err().map(|e| e.code())) }
             ));
         });
     }
@@ -455,7 +448,17 @@ fn feed_loop(feed: &std::sync::Weak<Feed>, stop: &AtomicBool, output: IDXGIOutpu
     }
     let mut dup = Some(dup);
     let mut kept = Instant::now() - Duration::from_secs(1);
+    // a minute's worth, for the log: pictures, waits with nothing new, losses
+    let (mut since, mut pictures, mut idle, mut lost, mut slowest) = (Instant::now(), 0u64, 0u64, 0u64, Duration::ZERO);
     while !stop.load(Ordering::SeqCst) {
+        if since.elapsed() >= Duration::from_secs(60) {
+            crate::config::log::info(format!(
+                "screen feed: {:.1} pictures/s, {idle} waits with nothing new, lost {lost} times, slowest hand-out {:.0} ms",
+                pictures as f64 / since.elapsed().as_secs_f64(),
+                slowest.as_secs_f64() * 1000.0
+            ));
+            (since, pictures, idle, lost, slowest) = (Instant::now(), 0, 0, 0, Duration::ZERO);
+        }
         let Some(f) = feed.upgrade() else { return };
         // lost (another resolution, the secure desktop, a game taking the
         // screen): made again once it can be
@@ -476,9 +479,12 @@ fn feed_loop(feed: &std::sync::Weak<Feed>, stop: &AtomicBool, output: IDXGIOutpu
                 if let Some(at) = at
                     && let Some(src) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok())
                 {
+                    let t0 = Instant::now();
                     for sub in f.subs.lock().unwrap().iter() {
                         f.deliver(sub, &src, at);
                     }
+                    slowest = slowest.max(t0.elapsed());
+                    pictures += 1;
                     // the picture for newcomers: twice a second is plenty
                     if kept.elapsed() > Duration::from_millis(500) {
                         kept = Instant::now();
@@ -500,8 +506,11 @@ fn feed_loop(feed: &std::sync::Weak<Feed>, stop: &AtomicBool, output: IDXGIOutpu
                 }
                 let _ = unsafe { d.ReleaseFrame() };
             }
-            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
-            Err(_) => dup = None,
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => idle += 1,
+            Err(_) => {
+                lost += 1;
+                dup = None;
+            }
         }
     }
 }
@@ -653,6 +662,53 @@ impl Pacer {
     }
 }
 
+/// Time spent on a step of the pacer: in all and the longest once.
+#[derive(Default)]
+struct Spent {
+    all: Duration,
+    most: Duration,
+}
+
+impl Spent {
+    fn add(&mut self, d: Duration) {
+        self.all += d;
+        self.most = self.most.max(d);
+    }
+}
+
+struct PaceStats {
+    since: Instant,
+    loops: u64,
+    fresh: u64,
+    writes: u64,
+    take: Spent,
+    draw: Spent,
+    write: Spent,
+}
+
+impl PaceStats {
+    fn new() -> Self {
+        Self { since: Instant::now(), loops: 0, fresh: 0, writes: 0, take: Spent::default(), draw: Spent::default(), write: Spent::default() }
+    }
+
+    fn report(&self) -> String {
+        let secs = self.since.elapsed().as_secs_f64().max(0.001);
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        format!(
+            "{:.1} turns/s, {:.1} new pictures/s, {:.1} frames out/s; taking {:.0} ms in all (at most {:.0}), drawing {:.0} ({:.0}), handing over {:.0} ({:.0})",
+            self.loops as f64 / secs,
+            self.fresh as f64 / secs,
+            self.writes as f64 / secs,
+            ms(self.take.all),
+            ms(self.take.most),
+            ms(self.draw.all),
+            ms(self.draw.most),
+            ms(self.write.all),
+            ms(self.write.most)
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pace(
     gpu: &Gpu,
@@ -674,6 +730,8 @@ fn pace(
     let mut next = Instant::now();
     // the pointer drawn last: a new frame when it moves or changes
     let mut drawn: Option<super::pointer::Seen> = None;
+    // a minute's worth of how it went, for the log
+    let mut st = PaceStats::new();
     loop {
         let stopping = stop.load(Ordering::SeqCst);
         if clock.is_paused() && !stopping {
@@ -681,6 +739,7 @@ fn pace(
             next = Instant::now();
             continue;
         }
+        let step = Instant::now();
         let (fresh, t_cap) = {
             let mut l = latest.lock().unwrap();
             let f = l.fresh && l.take(gpu, w, h).map(|t| base = Some(t)).is_some();
@@ -689,6 +748,9 @@ fn pace(
             }
             (f, l.t)
         };
+        st.take.add(step.elapsed());
+        st.loops += 1;
+        st.fresh += fresh as u64;
         let now = clock.now();
         let animating = fx.is_some_and(|f| f.active());
         let heartbeat = now - last_t >= HNS;
@@ -708,6 +770,7 @@ fn pace(
             if t <= last_t {
                 t = last_t + 1;
             }
+            let step = Instant::now();
             let frame = if animating || seen.is_some() {
                 gpu.texture(w, h, false).ok().inspect(|c| {
                     gpu.copy(c, b);
@@ -721,7 +784,11 @@ fn pace(
             } else {
                 None
             };
+            st.draw.add(step.elapsed());
+            let step = Instant::now();
             out.write_video(frame.as_ref().unwrap_or(b), t, interval);
+            st.write.add(step.elapsed());
+            st.writes += 1;
             last_t = t;
             drawn = seen;
         }
@@ -729,6 +796,10 @@ fn pace(
             return base.and_then(|b| gpu.read_rgba(&b, w, h));
         }
         out.maintain(clock.now(), base.as_ref());
+        if st.since.elapsed() >= Duration::from_secs(60) {
+            crate::config::log::info(format!("pace {fps} fps: {}; {}", st.report(), out.counts()));
+            st = PaceStats::new();
+        }
         next += tick;
         let now = Instant::now();
         if next > now {
