@@ -1007,14 +1007,19 @@ fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).font(font(12.0)).color(DIM()));
 }
 
-/// A slider with its name and its value in percent: true when it moved.
+/// A slider under its name and its value in percent: true when it moved.
 fn labeled_slider(ui: &mut egui::Ui, name: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.add_sized(vec2(92.0, 20.0), egui::Label::new(egui::RichText::new(name).font(font(12.5)).color(TEXT())));
-        ui.spacing_mut().slider_width = (ui.available_width() - 48.0).max(60.0);
-        changed = ui::slider(ui, v, range, 0.0).changed();
-        ui.label(egui::RichText::new(format!("{:.0}%", *v * 100.0)).font(mono(10.5)).color(FAINT()));
+        ui.label(egui::RichText::new(name).font(font(12.5)).color(TEXT()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            changed = ui::percent_value(ui, v, range.clone());
+        });
+    });
+    // the slider gets the whole width: a percent is a pixel or more
+    ui.scope(|ui| {
+        ui.spacing_mut().slider_width = ui.available_width().max(60.0);
+        changed |= ui::slider(ui, v, range, 0.01).changed();
     });
     changed
 }

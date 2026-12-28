@@ -32,7 +32,7 @@ use std::time::Instant;
 
 const THUMBS: usize = 18;
 const WAVE_BUCKETS: usize = 1600;
-const LABEL_W: f32 = 176.0;
+const LABEL_W: f32 = 248.0;
 const STRIP_H: f32 = 54.0;
 const TRACK_H: f32 = 46.0;
 /// The lane of markers above the filmstrip.
@@ -105,11 +105,14 @@ enum Drag {
     Playhead,
     In,
     Out,
+    /// The kept range as a whole; `grab`: how far from its start it was taken.
+    Move { grab: i64 },
 }
 
-/// The edit as it was, for undo: the cuts and the texts.
+/// The edit as it was, for undo: the trim, the cuts and the texts.
 #[derive(Clone)]
 struct Snap {
+    trim: (i64, i64),
     splits: Vec<i64>,
     dropped: Vec<(i64, i64)>,
     captions: Vec<Caption>,
@@ -162,6 +165,14 @@ struct VideoApp {
     pos: i64,
     trim: (i64, i64),
     drag: Drag,
+    /// The drag under way has its undo step already.
+    drag_saved: bool,
+    /// It was playing when the timeline was pressed: it goes on from there.
+    resume: bool,
+    /// The time being typed in place of the playhead's.
+    time_edit: Option<String>,
+    /// Its field takes the keyboard on its next frame.
+    time_focus: bool,
     mix_down: bool,
     gif_width: u32,
     gif_fps: u32,
@@ -278,6 +289,10 @@ impl VideoApp {
             play_from: 0,
             pos: 0,
             drag: Drag::None,
+            drag_saved: false,
+            resume: false,
+            time_edit: None,
+            time_focus: false,
             mix_down: true,
             gif_width,
             gif_fps: 15,
@@ -332,12 +347,22 @@ impl VideoApp {
     // ------------------------------------------------------------ playback
 
     fn play(&mut self) {
-        if self.pos >= self.trim.1 - HNS / 20 || self.pos < self.trim.0 {
+        let near = HNS / 20;
+        if self.pos >= self.dur() - near || (self.pos - self.trim.1).abs() <= near {
             self.pos = self.trim.0;
         }
+        // outside the kept range: the source as it is, up to the range or
+        // to the end, to see what is there
+        let outside = if self.pos < self.trim.0 {
+            Some((self.pos, self.trim.0, 1.0))
+        } else if self.pos > self.trim.1 {
+            Some((self.pos, self.dur(), 1.0))
+        } else {
+            None
+        };
         // from the piece the playhead is in, or the next one kept (a piece
         // of one speed: they change at their bounds)
-        let Some((a, b, rate)) = self.kept_speed().into_iter().find(|(_, b, _)| self.pos < *b - HNS / 50) else {
+        let Some((a, b, rate)) = outside.or_else(|| self.kept_speed().into_iter().find(|(_, b, _)| self.pos < *b - HNS / 50)) else {
             self.pos = self.kept().first().map_or(self.trim.0, |r| r.0);
             return;
         };
@@ -346,7 +371,7 @@ impl VideoApp {
         self.play_rate = rate;
         self.sync_gains();
         // the music from where the saved clip has it at this moment
-        let music = self.music.as_ref().map(|m| (m.path.clone(), m.from + self.out_time(self.pos) - self.out_time(m.start), m.gain));
+        let music = self.music.as_ref().filter(|_| outside.is_none()).map(|m| (m.path.clone(), m.from + self.out_time(self.pos) - self.out_time(m.start), m.gain));
         self.engine.play(self.pos, b, rate, music);
         self.playing = true;
         self.play_t0 = Instant::now() + std::time::Duration::from_millis(60);
@@ -368,6 +393,16 @@ impl VideoApp {
         }
         self.pos = t.clamp(0, self.dur());
         self.engine.show(self.pos);
+    }
+
+    /// To `t`, still playing if it was, with the timeline scrolled there.
+    fn jump(&mut self, t: i64) {
+        let playing = self.playing;
+        self.seek(t);
+        self.follow();
+        if playing {
+            self.play();
+        }
     }
 
     fn sync_gains(&self) {
@@ -816,7 +851,8 @@ impl VideoApp {
                 let music_lane = row(cap_lane.bottom() + 6.0, CAP_H);
                 let tracks_top = music_lane.bottom() + 10.0;
                 let area = Rect::from_min_max(pos2(x0, strip.top()), pos2(x1, tracks_top + self.tracks.len() as f32 * (TRACK_H + 4.0)));
-                let whole = Rect::from_min_max(pos2(r.left(), top0), area.max);
+                // (the wheel over the labels is for the volumes)
+                let whole = Rect::from_min_max(pos2(x0, top0), area.max);
                 self.view_input(ui, whole, area);
                 if self.playing {
                     self.follow();
@@ -836,7 +872,7 @@ impl VideoApp {
                     let row = Rect::from_min_max(pos2(r.left(), y), pos2(x1, y + TRACK_H));
                     self.track_row(ui, i, row, x0);
                 }
-                self.timeline_input(ui, area, strip);
+                self.timeline_input(ui, area, strip, ruler.top());
                 let clipped = p.with_clip_rect(area.expand2(vec2(GRIP_REACH, 12.0)));
                 self.paint_speeds(&clipped, strip, area);
                 self.paint_cuts(&clipped, strip, area);
@@ -1022,6 +1058,7 @@ impl VideoApp {
 
     fn snap(&self) -> Snap {
         Snap {
+            trim: self.trim,
             splits: self.splits.clone(),
             dropped: self.dropped.clone(),
             captions: self.captions.clone(),
@@ -1033,6 +1070,7 @@ impl VideoApp {
     }
 
     fn restore(&mut self, s: Snap) {
+        self.trim = s.trim;
         self.splits = s.splits;
         self.dropped = s.dropped;
         self.captions = s.captions;
@@ -1153,19 +1191,21 @@ impl VideoApp {
                 if self.playing { self.pause() } else { self.play() }
             }
             ui.add_space(4.0);
-            let now = egui::RichText::new(fmt_time(self.pos, true)).font(mono(14.0)).color(TEXT());
-            ui.label(now);
+            self.time_field(ui);
             ui.label(egui::RichText::new(format!("/ {}", fmt_time(self.dur(), true))).font(mono(12.0)).color(FAINT()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 self.zoom_controls(ui);
                 if self.trimmed() {
                     if ui::button(ui, crate::i18n::t("сбросить"), ui::Kind::Ghost).on_hover_text(crate::i18n::t("вернуть всю длину")).clicked() {
+                        self.snapshot();
                         self.trim = (0, self.dur());
                     }
                     let len = fmt_time(self.trim.1 - self.trim.0, true);
                     let range = format!("{} – {}", fmt_time(self.trim.0, true), fmt_time(self.trim.1, true));
                     ui.label(egui::RichText::new(lf!("останется {range} · {len}", "keeps {range} · {len}")).font(mono(12.0)).color(ACCENT()));
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(crate::i18n::l("тяни за кадры, чтобы сдвинуть", "drag the frames to move it")).font(font(12.0)).color(FAINT()));
                 } else {
                     ui.label(
                         egui::RichText::new(crate::i18n::l("края рамки обрезают · i и o начало и конец · ctrl+колесо приближает", "the frame's edges trim · i and o: start and end · ctrl+wheel zooms"))
@@ -1175,6 +1215,34 @@ impl VideoApp {
                 }
             });
         });
+    }
+
+    /// The playhead's time; a click types another one to go to.
+    fn time_field(&mut self, ui: &mut egui::Ui) {
+        let Some(buf) = &mut self.time_edit else {
+            let now = egui::RichText::new(fmt_time(self.pos, true)).font(mono(14.0)).color(TEXT());
+            let resp = ui.add(egui::Label::new(now).sense(Sense::click()));
+            if resp.on_hover_cursor(CursorIcon::Text).on_hover_text(crate::i18n::l("клик: перейти к времени, например 1:23.4", "click to go to a time, say 1:23.4")).clicked() {
+                self.time_edit = Some(fmt_time(self.pos, true));
+                self.time_focus = true;
+            }
+            return;
+        };
+        let out = egui::TextEdit::singleline(buf).font(mono(14.0)).char_limit(12).desired_width(72.0).show(ui);
+        if std::mem::take(&mut self.time_focus) {
+            // all of it picked: typing replaces it
+            let mut state = out.state;
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(buf.chars().count()));
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), out.response.id);
+            out.response.request_focus();
+        } else if !out.response.has_focus() {
+            let go = ui.input(|i| i.key_pressed(Key::Enter)).then(|| parse_time(buf)).flatten();
+            self.time_edit = None;
+            if let Some(t) = go {
+                self.jump(t);
+            }
+        }
     }
 
     fn filmstrip(&self, p: &egui::Painter, strip: Rect) {
@@ -1213,13 +1281,15 @@ impl VideoApp {
         p.text(pos2(row.left() + 38.0, row.top() + 12.0), Align2::LEFT_CENTER, label, font_medium(12.5), col);
         let slider = Rect::from_min_max(pos2(row.left() + 36.0, row.top() + 22.0), pos2(x0 - 12.0, row.bottom() - 2.0));
         let mut sc = ui.new_child(egui::UiBuilder::new().max_rect(slider).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        sc.spacing_mut().slider_width = slider.width() - 44.0;
+        sc.spacing_mut().slider_width = slider.width() - 52.0;
         sc.spacing_mut().item_spacing.x = 6.0;
         sc.add_enabled_ui(!muted, |ui| {
             let mut v = self.tracks[i].gain.volume;
-            let resp = ui::slider(ui, &mut v, 0.0..=2.0, 0.0);
-            ui.label(egui::RichText::new(format!("{:.0}%", v * 100.0)).font(mono(10.5)).color(FAINT()));
-            if resp.changed() {
+            let resp = ui::slider(ui, &mut v, 0.0..=2.0, 0.01);
+            let mut changed = resp.changed();
+            changed |= ui::percent_wheel(ui, &resp, &mut v, 0.0..=2.0);
+            changed |= ui::percent_value(ui, &mut v, 0.0..=2.0);
+            if changed {
                 self.tracks[i].gain.volume = v;
                 self.sync_gains();
             }
@@ -1270,26 +1340,64 @@ impl VideoApp {
         }
     }
 
-    fn timeline_input(&mut self, ui: &mut egui::Ui, area: Rect, strip: Rect) {
-        let _ = strip;
-        let resp = ui.interact(area.expand2(vec2(GRIP_REACH, 0.0)), ui.scope_id().with("timeline"), Sense::click_and_drag());
+    /// What a press at `pt` takes: an edge of the kept range, the range
+    /// itself (by its frames; the playhead over them stays in reach), or the
+    /// playhead.
+    fn grab_at(&self, pt: egui::Pos2, area: Rect, strip: Rect) -> Drag {
+        if let Some(edge) = self.edge_at(pt, area) {
+            return edge;
+        }
+        let t = self.t_of(pt.x, area);
+        let inside = strip.contains(pt) && t > self.trim.0 && t < self.trim.1;
+        if self.trimmed() && inside && (pt.x - self.x_of(self.pos, area)).abs() > 6.0 {
+            return Drag::Move { grab: t - self.trim.0 };
+        }
+        Drag::Playhead
+    }
+
+    /// The trim changed by a drag: one undo step for all of it.
+    fn drag_trim(&mut self, trim: (i64, i64)) {
+        if !std::mem::replace(&mut self.drag_saved, true) {
+            self.snapshot();
+        }
+        self.trim = trim;
+    }
+
+    /// Presses on the timeline, from the ruler (`top`) down to the tracks.
+    fn timeline_input(&mut self, ui: &mut egui::Ui, area: Rect, strip: Rect, top: f32) {
+        let zone = Rect::from_min_max(pos2(area.left(), top), area.max).expand2(vec2(GRIP_REACH, 0.0));
+        let resp = ui.interact(zone, ui.scope_id().with("timeline"), Sense::click_and_drag());
         // what a press grabs is decided where it went down, not where the
         // pointer is once the move counts as a drag
         if resp.is_pointer_button_down_on() && self.drag == Drag::None {
             if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
-                self.drag = self.edge_at(origin, area).unwrap_or(Drag::Playhead);
+                self.drag = self.grab_at(origin, area, strip);
+                self.drag_saved = false;
+                self.resume = self.playing;
             }
         }
         if let Some(pt) = resp.hover_pos() {
-            if self.edge_at(pt, area).is_some() || matches!(self.drag, Drag::In | Drag::Out) {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-            } else {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
+            let over = if self.drag == Drag::None { self.grab_at(pt, area, strip) } else { self.drag };
+            ui.ctx().set_cursor_icon(match over {
+                Drag::In | Drag::Out => CursorIcon::ResizeHorizontal,
+                Drag::Move { .. } if resp.dragged() => CursorIcon::Grabbing,
+                Drag::Move { .. } => CursorIcon::Grab,
+                _ => CursorIcon::PointingHand,
+            });
         }
         if let Some(pt) = resp.interact_pointer_pos()
             && (resp.dragged() || resp.clicked() || resp.drag_started() || resp.is_pointer_button_down_on())
         {
+            // zoomed in, a drag past the end of the view scrolls it
+            let past = if pt.x > area.right() { pt.x - area.right() } else { (pt.x - area.left()).min(0.0) };
+            let span = self.view_span();
+            if resp.dragged() && past != 0.0 && span < self.dur() {
+                let dt = ui.input(|i| i.stable_dt).min(0.05);
+                let a = self.view.0 + ((past / 30.0).clamp(-1.0, 1.0) * dt * span as f32) as i64;
+                let a = a.clamp(0, self.dur() - span);
+                self.view = (a, a + span);
+                ui.ctx().request_repaint();
+            }
             let t = self.t_of(pt.x, area);
             let min_len = HNS / 5;
             // held still: nothing to do (a seek decodes a frame)
@@ -1297,15 +1405,25 @@ impl VideoApp {
                 Drag::In => {
                     let v = t.min(self.trim.1 - min_len).max(0);
                     if v != self.trim.0 || self.pos != v {
-                        self.trim.0 = v;
+                        self.drag_trim((v, self.trim.1));
                         self.seek(v);
                     }
                 }
                 Drag::Out => {
                     let v = t.max(self.trim.0 + min_len).min(self.dur());
                     if v != self.trim.1 || self.pos != v {
-                        self.trim.1 = v;
+                        self.drag_trim((self.trim.0, v));
                         self.seek(v);
+                    }
+                }
+                // a click on the frames goes there, like anywhere else
+                Drag::Move { .. } if resp.clicked() => self.seek(t),
+                Drag::Move { grab } if resp.dragged() => {
+                    let len = self.trim.1 - self.trim.0;
+                    let a = (t - grab).clamp(0, self.dur() - len);
+                    if a != self.trim.0 {
+                        self.drag_trim((a, a + len));
+                        self.seek(a);
                     }
                 }
                 Drag::Playhead if t != self.pos || self.playing => self.seek(t),
@@ -1313,6 +1431,9 @@ impl VideoApp {
             }
         }
         if !ui.input(|i| i.pointer.primary_down()) {
+            if std::mem::take(&mut self.resume) && !self.playing && matches!(self.drag, Drag::Playhead | Drag::Move { .. }) {
+                self.play();
+            }
             self.drag = Drag::None;
         }
     }
@@ -1343,14 +1464,26 @@ impl VideoApp {
             for dx in [-1.5, 1.5] {
                 p.vline(cx + dx, (g.center().y - 7.0)..=(g.center().y + 7.0), Stroke::new(1.2, ON_ACCENT()));
             }
-            // the time of the edge, above it while it's dragged
-            if hot {
+            // the time of the edge, above it while it's dragged (over the
+            // markers' lane, which is painted later)
+            let moving = matches!(self.drag, Drag::Move { .. }) && self.drag_saved;
+            if hot || moving {
+                let p = p.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("trim-times")));
+                let aside = if !moving { 0.0 } else if left { -26.0 } else { 26.0 };
                 let t = if left { self.trim.0 } else { self.trim.1 };
                 let text = fmt_time(t, true);
                 let g2 = p.layout_no_wrap(text, mono(11.0), ON_ACCENT());
-                let bubble = Rect::from_center_size(pos2(x, strip.top() - 13.0), g2.size() + vec2(12.0, 6.0));
+                let bubble = Rect::from_center_size(pos2(x + aside, strip.top() - 13.0), g2.size() + vec2(12.0, 6.0));
                 p.rect_filled(bubble, 5, ACCENT());
                 p.galley(bubble.center() - g2.size() / 2.0, g2, ON_ACCENT());
+            }
+        }
+        // the handle in the middle: the range moves as a whole
+        if self.trimmed() && xo - xi > 90.0 {
+            let tab = Rect::from_center_size(pos2((xi + xo) / 2.0, strip.top() + 5.0), vec2(38.0, 10.0));
+            p.rect_filled(tab, 4, if matches!(self.drag, Drag::Move { .. }) { ACCENT_HI() } else { ACCENT() });
+            for dx in [-6.0, 0.0, 6.0] {
+                p.circle_filled(tab.center() + vec2(dx, 0.0), 1.3, ON_ACCENT());
             }
         }
         // playhead
@@ -1574,21 +1707,23 @@ impl VideoApp {
         }
         let step = if shift { 5 * HNS } else { HNS };
         if pressed(Key::ArrowLeft) {
-            self.seek(self.pos - step);
+            self.jump(self.pos - step);
         }
         if pressed(Key::ArrowRight) {
-            self.seek(self.pos + step);
+            self.jump(self.pos + step);
         }
         if pressed(Key::Home) {
-            self.seek(self.trim.0);
+            self.jump(self.trim.0);
         }
         if pressed(Key::End) {
             self.seek(self.trim.1);
         }
         if pressed(Key::I) && self.pos < self.trim.1 - HNS / 5 {
+            self.snapshot();
             self.trim.0 = self.pos;
         }
         if pressed(Key::O) && self.pos > self.trim.0 + HNS / 5 {
+            self.snapshot();
             self.trim.1 = self.pos;
         }
     }
@@ -1666,6 +1801,16 @@ fn fmt_time(t: i64, fraction: bool) -> String {
     }
 }
 
+/// "1:23.4", "83,4", "1:02:03" → a time.
+fn parse_time(s: &str) -> Option<i64> {
+    let mut secs = 0f64;
+    for part in s.trim().replace(',', ".").split(':') {
+        let v = part.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)?;
+        secs = secs * 60.0 + v;
+    }
+    Some((secs * HNS as f64).round() as i64)
+}
+
 fn human_size(b: u64) -> String {
     let kb = b as f64 / 1024.0;
     if kb < 1000.0 {
@@ -1702,4 +1847,183 @@ fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str) -> bool {
     icons::paint(ui.painter(), ir, icon, 14.0, if h { ACCENT() } else { DIM() });
     ui.painter().text(pos2(rect.left() + 32.0, rect.center().y), Align2::LEFT_CENTER, label, font(13.0), TEXT());
     resp.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, PointerButton, Pos2};
+
+    /// The editor on a clip that isn't there, driven by a made-up mouse.
+    struct Rig {
+        ctx: egui::Context,
+        app: VideoApp,
+        time: f64,
+    }
+
+    impl Rig {
+        fn new(secs: i64) -> Self {
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let info = MediaInfo { width: 1920, height: 1080, fps: 60.0, duration: secs * HNS, video_stream: Some(0), audio_streams: vec![1, 2], audio_tracks: 2 };
+            let app = VideoApp::new(&ctx, Shared::new(config::Config::default()), PathBuf::from("no-such-clip.mp4"), info, None);
+            let mut rig = Self { ctx, app, time: 0.0 };
+            rig.frame(vec![]);
+            rig.frame(vec![]);
+            rig
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1320.0, 860.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut out = self.ctx.run_ui(input, |ui| {
+                app.tool_strip(ui);
+                app.timeline(ui);
+                app.inspector(ui);
+            });
+            out.textures_delta.clear();
+        }
+
+        fn button(&mut self, pos: Pos2, pressed: bool) {
+            self.frame(vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }]);
+        }
+
+        fn drag(&mut self, from: Pos2, to: Pos2) {
+            self.frame(vec![Event::PointerMoved(from)]);
+            self.button(from, true);
+            for i in 1..=10 {
+                self.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / 10.0))]);
+            }
+            self.button(to, false);
+            self.frame(vec![]);
+        }
+
+        fn click(&mut self, at: Pos2) {
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.button(at, true);
+            self.button(at, false);
+            self.frame(vec![]);
+        }
+    }
+
+    const LEFT: f32 = 14.0 + LABEL_W;
+    const RIGHT: f32 = 1320.0 - 16.0;
+
+    /// Where time `secs` of a minute-long clip is across the timeline.
+    fn x(secs: f32) -> f32 {
+        LEFT + (RIGHT - LEFT) * secs / 60.0
+    }
+
+    fn secs(t: i64) -> f64 {
+        t as f64 / HNS as f64
+    }
+
+    /// The rows' middles, counted up from the window's bottom as laid out.
+    fn rows() -> (f32, f32, f32) {
+        let tracks = 860.0 - 12.0 - 2.0 * (TRACK_H + 4.0) + 4.0;
+        let strip = tracks - 10.0 - 4.0 * (CAP_H + 6.0) - STRIP_H / 2.0;
+        let ruler = strip - STRIP_H / 2.0 - 4.0 - MARK_H - 2.0 - 9.0;
+        (ruler, strip, tracks + 33.0)
+    }
+
+    #[test]
+    fn edges_trim_and_the_frames_move_the_range() {
+        let mut r = Rig::new(60);
+        let (_, strip, _) = rows();
+        r.drag(pos2(x(0.0) + 4.0, strip), pos2(x(10.0), strip));
+        r.drag(pos2(x(60.0) - 4.0, strip), pos2(x(30.0), strip));
+        let (a, b) = r.app.trim;
+        assert!((secs(a) - 10.0).abs() < 0.3 && (secs(b) - 30.0).abs() < 0.3, "{} {}", secs(a), secs(b));
+        // taken by the frames, it slides whole
+        r.drag(pos2(x(20.0), strip), pos2(x(35.0), strip));
+        assert_eq!(r.app.trim.1 - r.app.trim.0, b - a);
+        assert!((secs(r.app.trim.0 - a) - 15.0).abs() < 0.1, "{}", secs(r.app.trim.0));
+        assert_eq!(r.app.pos, r.app.trim.0);
+        // and stops at the clip's end
+        r.drag(pos2(x(30.0), strip), pos2(x(60.0), strip));
+        assert_eq!(r.app.trim, (60 * HNS - (b - a), 60 * HNS));
+        // one undo step a drag
+        r.app.undo();
+        r.app.undo();
+        assert_eq!(r.app.trim, (a, b));
+    }
+
+    #[test]
+    fn a_click_anywhere_goes_there() {
+        let mut r = Rig::new(60);
+        let (ruler, strip, tracks) = rows();
+        for trim in [(0, 60 * HNS), (10 * HNS, 30 * HNS)] {
+            for y in [ruler, strip, tracks] {
+                for at in [20.0, 45.0] {
+                    r.app.trim = trim;
+                    r.app.pos = 0;
+                    r.click(pos2(x(at), y));
+                    assert!((secs(r.app.pos) - at as f64).abs() < 0.1, "y {y}: {} for {at}", secs(r.app.pos));
+                    assert_eq!(r.app.trim, trim);
+                }
+            }
+        }
+        // the ruler scrubs over a trimmed range instead of moving it
+        r.drag(pos2(x(15.0), ruler), pos2(x(25.0), ruler));
+        assert!((secs(r.app.pos) - 25.0).abs() < 0.1);
+        assert_eq!(r.app.trim, (10 * HNS, 30 * HNS));
+    }
+
+    #[test]
+    fn a_seek_keeps_playing() {
+        let mut r = Rig::new(60);
+        let (ruler, ..) = rows();
+        r.app.trim = (10 * HNS, 30 * HNS);
+        r.app.playing = true;
+        r.click(pos2(x(45.0), ruler));
+        assert!(r.app.playing);
+        // past the kept range: on to the end of the clip
+        assert_eq!(r.app.play_to, 60 * HNS);
+        r.app.pause();
+        r.app.pos = 2 * HNS;
+        r.app.play();
+        assert_eq!((r.app.pos, r.app.play_to), (2 * HNS, 10 * HNS));
+        // at the range's end it starts over
+        r.app.pause();
+        r.app.pos = 30 * HNS;
+        r.app.play();
+        assert_eq!((r.app.pos, r.app.play_to), (10 * HNS, 30 * HNS));
+    }
+
+    #[test]
+    fn volume_by_one_percent() {
+        let mut r = Rig::new(60);
+        let (.., tracks) = rows();
+        let at = pos2(14.0 + 100.0, tracks);
+        r.frame(vec![Event::PointerMoved(at)]);
+        r.frame(vec![]);
+        for (dy, want) in [(-1.0, 0.99), (-1.0, 0.98), (1.0, 0.99)] {
+            r.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, dy), phase: egui::TouchPhase::Move, modifiers: Default::default(), source: egui::MouseWheelSource::Wheel }]);
+            assert!((r.app.tracks[0].gain.volume - want).abs() < 0.001, "{}", r.app.tracks[0].gain.volume);
+        }
+        // typed in
+        let field = pos2(14.0 + LABEL_W - 12.0 - 24.0, tracks);
+        r.click(field);
+        r.frame(vec![Event::Text("37".into())]);
+        r.frame(vec![Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        r.frame(vec![]);
+        assert!((r.app.tracks[0].gain.volume - 0.37).abs() < 0.001, "{}", r.app.tracks[0].gain.volume);
+        assert_eq!(r.app.tracks[1].gain.volume, 1.0);
+    }
+
+    #[test]
+    fn typed_times() {
+        assert_eq!(parse_time("1:23.4"), Some(834 * HNS / 10));
+        assert_eq!(parse_time(" 83,4 "), Some(834 * HNS / 10));
+        assert_eq!(parse_time("1:02:03"), Some(3723 * HNS));
+        assert_eq!(parse_time("abc"), None);
+        assert_eq!(parse_time("-5"), None);
+        assert_eq!(parse_time(""), None);
+    }
 }

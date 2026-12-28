@@ -2,6 +2,40 @@
 
 Each version's section has a Russian half, `---`, then an English one: the app shows the one of its language, and GitHub's release notes (and the Discord note) are the English half (`.github/workflows/release.yml`).
 
+## 0.4.10
+
+**Редактор видео**
+- Обрезанный фрагмент можно сдвинуть целиком: потяни за кадры внутри рамки. Длина не меняется, у краёв видно их время.
+- Перемотка — клик в любом месте таймлайна, в том числе по линейке времени и полосе меток. Видео при этом продолжает играть. По времени слева можно кликнуть и вписать точное, например 1:23.4.
+- Ctrl+Z отменяет и обрезку.
+- Громкость ставится с точностью до 1%: ползунки стали длиннее, колесо мыши над громкостью на таймлайне меняет её на 1%, а в процент можно кликнуть и вписать число.
+
+**Захват и редактор картинок**
+- Толщину стрелки, карандаша и других линий теперь видно, и её легко выбрать: при захвате — кнопка рядом с цветом (от 1 до 24, у каждого инструмента своя), в редакторе картинок — ползунок от 1 до 32.
+- Новые иконки карандаша, маркера, размытия и чёрной заливки: теперь их не спутать.
+
+**Запись и повтор**
+- Windows: blinker больше не падает в драйвере NVIDIA во время игры с включённым повтором, а его работа на видеокарте меньше ждёт за игрой (это было сделано в 0.4.9, которая так и не вышла).
+- Если кодировщик повтора пришлось открыть заново, это делается в стороне: под игрой это могло занять до 24 секунд, и всё это время кадры стояли.
+- В журнале раз в минуту видно, как идёт запись: сколько кадров пришло, ушло и пропало.
+
+---
+
+**Video editor**
+- The trimmed fragment can be moved as a whole: drag the frames inside its outline. Its length stays, and the times show at both ends.
+- Click anywhere on the timeline to seek, the time ruler and the marker lane included. The video keeps playing. Click the time on the left to type an exact one, 1:23.4 for example.
+- Ctrl+Z undoes trimming too.
+- Volume can be set to the exact percent: the sliders are longer, the mouse wheel over a volume on the timeline changes it by 1%, and a click on the percent lets you type it.
+
+**Capture and picture editor**
+- The thickness of the arrow, the pencil and other lines is now in plain sight: a button next to the color while capturing (1 to 24, each tool keeps its own), a slider from 1 to 32 in the picture editor.
+- New icons for the pencil, the marker, the blur and the blackout, so they can't be mixed up.
+
+**Recording and replay**
+- Windows: blinker no longer crashes in NVIDIA's driver during a game with the replay on, and its work on the graphics card waits less behind the game's (done in 0.4.9, which never came out).
+- When the replay's encoder has to be opened again, that happens on the side: under a game it could take up to 24 seconds, and the frames stood still all that time.
+- Once a minute the log says how the recording is going: how many frames came in, went out and were lost.
+
 ## 0.4.9
 
 **Запись и повтор**

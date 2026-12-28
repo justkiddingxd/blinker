@@ -88,12 +88,8 @@ fn rect(l: f32, t: f32, r: f32, b: f32) -> Path {
 pub fn paths(icon: Icon) -> Vec<Path> {
     use Icon::*;
     match icon {
-        Redact => vec![
-            rect(2.5, 4.5, 13.5, 11.5),
-            p(&[(4.5, 6.5), (11.5, 6.5)], false),
-            p(&[(4.5, 8.0), (11.5, 8.0)], false),
-            p(&[(4.5, 9.5), (11.5, 9.5)], false),
-        ],
+        // lines of text, the middle one blacked out (the bar is in `fills`)
+        Redact => vec![p(&[(2.5, 2.5), (13.5, 2.5)], false), p(&[(2.5, 13.5), (9.5, 13.5)], false)],
         TextBox => vec![
             rect(1.5, 2.5, 14.5, 13.5),
             p(&[(5.0, 5.5), (11.0, 5.5)], false),
@@ -178,12 +174,21 @@ pub fn paths(icon: Icon) -> Vec<Path> {
         Line => vec![p(&[(3.0, 13.0), (13.0, 3.0)], false)],
         Rect => vec![rect(2.5, 4.5, 13.5, 11.5)],
         Ellipse => vec![(arc(8.0, 8.0, 5.5, 4.5, 0.0, 360.0), true)],
-        Pen => vec![p(&[(2.5, 12.0), (4.5, 9.0), (6.5, 11.0), (9.0, 6.0), (11.0, 8.0), (13.5, 4.0)], false)],
-        Marker => vec![
-            p(&[(3.0, 12.0), (10.0, 5.0), (12.0, 7.0), (5.0, 14.0)], true),
-            p(&[(2.0, 15.0), (8.0, 15.0)], false),
-        ],
-        Blur => vec![rect(3.0, 3.0, 7.0, 7.0), rect(9.0, 3.0, 13.0, 7.0), rect(3.0, 9.0, 7.0, 13.0), rect(9.0, 9.0, 13.0, 13.0)],
+        // a pencil and the squiggle it leaves (`Edit` is the bare pencil)
+        Pen => {
+            let mut trail = arc(4.0, 14.0, 2.0, 1.0, 180.0, 360.0);
+            trail.extend(arc(8.0, 14.0, 2.0, 1.0, 180.0, 0.0));
+            trail.extend(arc(12.0, 14.0, 2.0, 1.0, 180.0, 360.0));
+            vec![
+                p(&[(4.2, 10.6), (4.9, 7.6), (11.2, 1.3), (13.5, 3.6), (7.2, 9.9)], true),
+                p(&[(9.3, 3.2), (11.6, 5.5)], false),
+                (trail, false),
+            ]
+        }
+        // a thick felt-tip on the stripe it leaves (nib and stripe are in `fills`)
+        Marker => vec![p(&[(5.4, 8.2), (5.6, 6.1), (9.5, 0.9), (13.8, 3.9), (9.9, 9.1), (7.9, 9.9)], true)],
+        // a mosaic, all of it in `fills`
+        Blur => Vec::new(),
         Counter => vec![
             (arc(8.0, 8.0, 5.5, 5.5, 0.0, 360.0), true),
             p(&[(7.0, 6.5), (8.5, 5.5), (8.5, 11.0)], false),
@@ -260,6 +265,31 @@ pub fn paths(icon: Icon) -> Vec<Path> {
     }
 }
 
+/// The solid parts of an icon: convex shapes with their share of the color.
+pub fn fills(icon: Icon) -> Vec<(Vec<Pos2>, f32)> {
+    let block = |l, t, r, b, a| (rect(l, t, r, b).0, a);
+    match icon {
+        Icon::Redact => vec![block(1.5, 5.0, 14.5, 11.0, 1.0)],
+        Icon::Pen => vec![(p(&[(4.2, 10.6), (4.65, 8.6), (6.2, 10.15)], true).0, 1.0)],
+        Icon::Marker => vec![
+            (p(&[(5.4, 8.2), (7.9, 9.9), (6.9, 11.2), (3.6, 11.2)], true).0, 1.0),
+            block(1.5, 12.4, 14.5, 15.2, 0.55),
+        ],
+        Icon::Blur => {
+            const SHARE: [[f32; 3]; 3] = [[1.0, 0.3, 0.65], [0.4, 0.8, 0.2], [0.7, 0.25, 1.0]];
+            let mut tiles = Vec::new();
+            for (y, row) in SHARE.iter().enumerate() {
+                for (x, &a) in row.iter().enumerate() {
+                    let (l, t) = (2.0 + 4.0 * x as f32, 2.0 + 4.0 * y as f32);
+                    tiles.push(block(l, t, l + 4.0, t + 4.0, a));
+                }
+            }
+            tiles
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn mic() -> Vec<Path> {
     let mut capsule = arc(8.0, 5.0, 2.5, 2.5, 180.0, 360.0);
     capsule.extend(arc(8.0, 8.0, 2.5, 2.5, 0.0, 180.0));
@@ -276,8 +306,12 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, size: f32, color: Color3
     let k = size / 16.0;
     let origin = rect.center() - eframe::egui::vec2(size, size) / 2.0;
     let stroke = Stroke::new((1.4 * k).max(1.1), color);
+    let place = |pts: Vec<Pos2>| -> Vec<Pos2> { pts.into_iter().map(|q| origin + q.to_vec2() * k).collect() };
+    for (pts, share) in fills(icon) {
+        painter.add(Shape::convex_polygon(place(pts), color.gamma_multiply(share), Stroke::NONE));
+    }
     for (pts, closed) in paths(icon) {
-        let pts: Vec<Pos2> = pts.into_iter().map(|q| origin + q.to_vec2() * k).collect();
+        let pts = place(pts);
         if closed {
             painter.add(Shape::closed_line(pts, stroke));
         } else {

@@ -291,6 +291,42 @@ pub fn slider(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// A value in whole percent that can be set exactly: dragged sideways it
+/// goes by ones, a click types it in. True when it changed.
+pub fn percent_value(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>) -> bool {
+    let (lo, hi) = (*range.start() * 100.0, *range.end() * 100.0);
+    let mut pct = (*value * 100.0).round();
+    let resp = ui
+        .scope(|ui| {
+            ui.visuals_mut().widgets.inactive.weak_bg_fill = LINE();
+            ui.spacing_mut().button_padding = vec2(4.0, 2.0);
+            ui.spacing_mut().interact_size.y = 20.0;
+            ui.add_sized(vec2(46.0, 20.0), egui::DragValue::new(&mut pct).range(lo..=hi).speed(0.2).max_decimals(0).suffix("%").update_while_editing(false))
+        })
+        .inner;
+    let changed = resp.changed();
+    if changed {
+        *value = pct.round() / 100.0;
+    }
+    resp.on_hover_text(crate::i18n::l("клик: ввести число · тянуть вбок: по одному проценту", "click to type a number, drag sideways to go by one percent"));
+    changed
+}
+
+/// One percent up or down for a turn of the wheel over `resp`.
+pub fn percent_wheel(ui: &Ui, resp: &Response, value: &mut f32, range: std::ops::RangeInclusive<f32>) -> bool {
+    if !resp.hovered() || !ui.is_enabled() {
+        return false;
+    }
+    let wheel: f32 = ui.input(|i| i.raw.events.iter().filter_map(|e| if let egui::Event::MouseWheel { delta, .. } = e { Some(delta.y) } else { None }).sum());
+    if wheel == 0.0 {
+        return false;
+    }
+    let v = (((*value * 100.0).round() + wheel.signum()) / 100.0).clamp(*range.start(), *range.end());
+    let changed = v != *value;
+    *value = v;
+    changed
+}
+
 /// A pill switch.
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let (rect, mut resp) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());

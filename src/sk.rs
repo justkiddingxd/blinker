@@ -72,7 +72,7 @@ pub fn draw_icon(pm: &mut sk::Pixmap, icon: Icon, cx: f32, cy: f32, size: f32, c
     let k = size / 16.0;
     let (ox, oy) = (cx - size / 2.0, cy - size / 2.0);
     let stroke = sk::Stroke { width: (1.4 * k).max(1.1), ..Default::default() };
-    for (pts, closed) in icons::paths(icon) {
+    let outline = |pts: &[eframe::egui::Pos2], closed: bool| {
         let mut pb = sk::PathBuilder::new();
         for (i, p) in pts.iter().enumerate() {
             let (x, y) = (ox + p.x * k, oy + p.y * k);
@@ -81,7 +81,19 @@ pub fn draw_icon(pm: &mut sk::Pixmap, icon: Icon, cx: f32, cy: f32, size: f32, c
         if closed {
             pb.close();
         }
-        if let Some(path) = pb.finish() {
+        pb.finish()
+    };
+    for (pts, share) in icons::fills(icon) {
+        if let Some(path) = outline(&pts, true) {
+            let mut c = rgba(color);
+            c.apply_opacity(share);
+            let mut paint = paint_of(color);
+            paint.set_color(c);
+            pm.fill_path(&path, &paint, sk::FillRule::Winding, sk::Transform::identity(), None);
+        }
+    }
+    for (pts, closed) in icons::paths(icon) {
+        if let Some(path) = outline(&pts, closed) {
             pm.stroke_path(&path, &paint_of(color), &stroke, sk::Transform::identity(), None);
         }
     }

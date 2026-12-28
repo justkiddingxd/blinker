@@ -270,6 +270,7 @@ impl OverlayApp {
             yield_focus: false,
             tour,
             palette_open: false,
+            width_open: false,
             glass: None,
             glass_img: None,
         }
@@ -411,6 +412,20 @@ fn tool_key(tool: Tool) -> &'static str {
         Tool::Redact => "redact",
         Tool::TextBox => "text-plate",
         Tool::Text => "text",
+    }
+}
+
+/// Whether `tool` draws with a thickness (or a text size) of its own.
+fn has_width(tool: Tool) -> bool {
+    !matches!(tool, Tool::Region | Tool::Highlight | Tool::Blur | Tool::Redact)
+}
+
+/// The wheel's next size from `cur`, which may be between the steps.
+fn next_width(cur: f32, up: bool) -> f32 {
+    if up {
+        WIDTH_STEPS.into_iter().find(|w| *w > cur + 0.01).unwrap_or(WIDTH_MAX)
+    } else {
+        WIDTH_STEPS.into_iter().rev().find(|w| *w < cur - 0.01).unwrap_or(WIDTH_STEPS[0])
     }
 }
 
@@ -895,6 +910,8 @@ struct OverlayApp {
     glass_img: Option<RgbaImage>,
     /// The colors are shown in the panel (after a click on the swatch).
     palette_open: bool,
+    /// The thickness slider is unfolded in the tools panel.
+    width_open: bool,
     shared: Arc<Shared>,
     cfg: Config,
     snap: Snapshot,
@@ -1003,7 +1020,9 @@ const APPEAR: f64 = 0.22;
 /// First frame on which the overlay may be uncloaked.
 const SHOW_FRAME: u32 = 3;
 /// Annotation thickness steps for the mouse wheel.
-const WIDTH_STEPS: [f32; 7] = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0];
+const WIDTH_STEPS: [f32; 11] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 24.0];
+/// The thickest line the panel's slider gives.
+const WIDTH_MAX: f32 = 24.0;
 const CLOSE: f64 = 0.14;
 
 impl OverlayApp {
@@ -2812,6 +2831,7 @@ impl OverlayApp {
                             }
                             bar_sep(ui);
                             self.palette(ui);
+                            self.width_control(ui);
                             bar_sep(ui);
                             ui.add_enabled_ui(!self.shapes.is_empty(), |ui| {
                                 if ui::icon_button_sized(ui, Icon::Undo, &crate::i18n::kb(crate::i18n::t("отменить  ctrl z")), bar_btn(), bar_icon(), false, ui::Kind::Ghost).clicked() {
@@ -2907,6 +2927,7 @@ impl OverlayApp {
             let tip = lf!("цвет: {name}", "color: {name}");
             if swatch(ui, self.color, bar_btn()).on_hover_text(tip).clicked() {
                 self.palette_open = true;
+                self.width_open = false;
             }
             return;
         }
@@ -2918,6 +2939,45 @@ impl OverlayApp {
                 self.shared.update_config(|cfg| cfg.editor_color = rgba);
             }
         }
+    }
+
+    /// The thickness of the tool in hand; a click unfolds a slider next to it.
+    fn width_control(&mut self, ui: &mut egui::Ui) {
+        let w = self.tool_width(self.tool);
+        ui.add_enabled_ui(has_width(self.tool), |ui| {
+            let tip = crate::i18n::l("толщина · колесо мыши тоже меняет", "thickness · the mouse wheel changes it too");
+            if width_chip(ui, w, self.color, self.width_open).on_hover_text(tip).clicked() {
+                self.width_open = !self.width_open;
+                self.palette_open = false;
+            }
+            if !self.width_open || !has_width(self.tool) {
+                return;
+            }
+            ui.spacing_mut().slider_width = 150.0;
+            let mut v = w;
+            let resp = ui::slider(ui, &mut v, 1.0..=WIDTH_MAX, 1.0);
+            if resp.changed() {
+                self.set_tool_width(ui.ctx(), v);
+            }
+            // written once, not on every pixel of the drag
+            if resp.drag_stopped() || resp.clicked() {
+                self.save_tool_width();
+            }
+            ui.add_space(4.0);
+        });
+    }
+
+    /// The tool in hand draws at size `v` from now on (and the size is shown).
+    fn set_tool_width(&mut self, ctx: &egui::Context, v: f32) {
+        self.cfg.tool_widths.insert(tool_key(self.tool).to_string(), v);
+        self.size_shown = Some(ctx.input(|i| i.time));
+    }
+
+    fn save_tool_width(&self) {
+        let (key, v) = (tool_key(self.tool).to_string(), self.tool_width(self.tool));
+        self.shared.update_config(|c| {
+            c.tool_widths.insert(key, v);
+        });
     }
 
     /// Moves the tools panel at `at` so it doesn't run into the actions bar:
@@ -2969,6 +3029,21 @@ impl OverlayApp {
                     }
                 });
             }
+            bar_sep_h(ui);
+            // no room for a slider here: − and + under the size
+            ui.add_enabled_ui(has_width(self.tool), |ui| {
+                let w = self.tool_width(self.tool);
+                width_chip(ui, w, self.color, false).on_hover_text(crate::i18n::l("толщина · колесо мыши тоже меняет", "thickness · the mouse wheel changes it too"));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for (sign, d) in [("−", -1.0), ("+", 1.0)] {
+                        if step_chip(ui, sign).clicked() {
+                            self.set_tool_width(ui.ctx(), (w + d).clamp(1.0, WIDTH_MAX));
+                            self.save_tool_width();
+                        }
+                    }
+                });
+            });
             bar_sep_h(ui);
             ui.add_enabled_ui(!self.shapes.is_empty(), |ui| {
                 if ui::icon_button_sized(ui, Icon::Undo, &crate::i18n::kb(crate::i18n::t("отменить  ctrl z")), bar_btn(), bar_icon(), false, ui::Kind::Ghost).clicked() {
@@ -3061,12 +3136,7 @@ impl OverlayApp {
         if wheel == 0.0 {
             return;
         }
-        let cur = WIDTH_STEPS
-            .iter()
-            .position(|w| *w >= self.tool_width(self.tool) - 0.01)
-            .unwrap_or(WIDTH_STEPS.len() - 1) as i32;
-        let next = (cur + if wheel > 0.0 { 1 } else { -1 }).clamp(0, WIDTH_STEPS.len() as i32 - 1) as usize;
-        let v = WIDTH_STEPS[next];
+        let v = next_width(self.tool_width(self.tool), wheel > 0.0);
         let key = tool_key(self.tool).to_string();
         self.cfg.tool_widths.insert(key.clone(), v);
         self.shared.update_config(|c| {
@@ -3225,6 +3295,32 @@ fn color_chip_small(ui: &mut egui::Ui, c: eframe::egui::Color32, selected: bool)
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// The size of the tool in hand: a dot as thick as its line, the number under it.
+fn width_chip(ui: &mut egui::Ui, w: f32, c: Color32, open: bool) -> egui::Response {
+    let size = bar_btn();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    let on = ui.is_enabled();
+    let p = ui.painter();
+    if open || resp.hovered() {
+        p.rect_filled(rect, (size * 0.12).round() as u8, HOVER());
+    }
+    let r = (w / 2.0).clamp(1.0, size * 0.19);
+    let at = pos2(rect.center().x, rect.top() + size * 0.34);
+    p.circle(at, r, if on { c } else { DIM() }, Stroke::new(1.0, Color32::from_white_alpha(if on { 60 } else { 0 })));
+    p.text(pos2(rect.center().x, rect.bottom() - size * 0.22), egui::Align2::CENTER_CENTER, format!("{w:.0}"), font_medium(size * 0.27), if resp.hovered() || open { TEXT() } else { TEXT2() });
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Half a button wide: − or + in the vertical panel.
+fn step_chip(ui: &mut egui::Ui, sign: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(bar_btn() / 2.0, 24.0), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 3, HOVER());
+    }
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, sign, font_medium(15.0), if resp.hovered() { TEXT() } else { TEXT2() });
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 fn bar_sep(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(9.0, bar_btn()), egui::Sense::hover());
     ui.painter().vline(rect.center().x, rect.shrink2(vec2(0.0, 11.0)).y_range(), Stroke::new(1.0, LINE()));
@@ -3258,6 +3354,22 @@ fn color_chip(ui: &mut egui::Ui, c: eframe::egui::Color32, selected: bool) -> eg
         p.rect_stroke(chip, 2, Stroke::new(1.0, LINE()), StrokeKind::Inside);
     }
     resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::{WIDTH_MAX, next_width};
+
+    /// The wheel goes on from a size the slider left between its steps.
+    #[test]
+    fn wheel_steps() {
+        assert_eq!(next_width(4.0, true), 5.0);
+        assert_eq!(next_width(4.0, false), 3.0);
+        assert_eq!(next_width(7.0, true), 8.0);
+        assert_eq!(next_width(7.0, false), 6.0);
+        assert_eq!(next_width(1.0, false), 1.0);
+        assert_eq!(next_width(WIDTH_MAX, true), WIDTH_MAX);
+    }
 }
 
 #[cfg(test)]

@@ -30,6 +30,8 @@ pub const PALETTE: [(Color32, &str); 6] = [
     (Color32::from_rgb(0xE6, 0xE4, 0xDE), "белый"),
     (Color32::from_rgb(0x16, 0x16, 0x15), "чёрный"),
 ];
+/// The thickest line the slider gives (image px).
+const WIDTH_MAX: f32 = 32.0;
 pub const WIDTHS: [(f32, &str); 3] = [(2.0, "тонкая"), (4.0, "средняя"), (8.0, "толстая")];
 
 #[derive(Clone)]
@@ -309,6 +311,29 @@ impl EditorApp {
             }
         }
         self.shared.update_config(|cfg| cfg.editor_width = w);
+    }
+
+    /// Any thickness between the ready ones: for the tool, and for the shape
+    /// picked (one undo step and one settings write for a whole drag).
+    fn width_slider(&mut self, ui: &mut egui::Ui) {
+        let mut w = self.st.width;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = ui.available_width() - 34.0;
+            let resp = ui::slider(ui, &mut w, 1.0..=WIDTH_MAX, 1.0);
+            ui.label(egui::RichText::new(format!("{w:.0}")).font(mono(11.5)).color(TEXT2()));
+            if (resp.drag_started() || resp.clicked()) && self.selected.is_some() {
+                self.st.checkpoint();
+            }
+            if resp.changed() {
+                self.st.width = w;
+                if let Some(s) = self.selected.and_then(|id| self.st.shape_mut(id)) {
+                    s.width = w;
+                }
+            }
+            if resp.drag_stopped() || resp.clicked() {
+                self.shared.update_config(|cfg| cfg.editor_width = w);
+            }
+        });
     }
 
     fn commit_text(&mut self) {
@@ -591,6 +616,7 @@ impl EditorApp {
                         }
                     }
                 });
+                self.width_slider(ui);
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui::section_label(ui, crate::i18n::t("объекты"));
