@@ -1,6 +1,7 @@
-# Builds blinker for Linux, runs its tests, then runs the program itself on a
-# virtual screen (scripts/linux-smoke.sh). Releases nothing: the pictures of
-# the screen, the log and the binary are the run's artifacts.
+# Builds blinker for Linux and packs it, runs its tests, then runs the packed
+# program itself on a virtual screen (scripts/linux-smoke.sh) and in a Wayland
+# session. Releases nothing: the archive, the pictures of the screen and the
+# logs are the run's artifacts.
 name: linux
 
 on:
@@ -16,38 +17,78 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  x11:
-    # the oldest runner there is: the binary works on newer systems
+  package:
+    runs-on: ubuntu-latest
+    # an old glibc: the program runs on everything newer
+    container: ubuntu:20.04
+    timeout-minutes: 45
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake pkg-config libasound2-dev libclang-dev clang
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        run: bash scripts/linux-package.sh target/release/blinker
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: target/linux/blinker-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  tests:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libclang-dev cmake pkg-config xvfb xauth ffmpeg
+      - name: Tests
+        run: xvfb-run -a cargo test --locked
+
+  smoke:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          cache-on-failure: true
+          name: linux
       - name: Packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libclang-dev cmake pkg-config \
-            xvfb xauth openbox picom xterm xdotool wmctrl xclip python3-dbus python3-gi \
-            sway xwayland grim x11-xserver-utils dbus dbus-x11 \
+            xvfb xauth openbox picom xterm xdotool wmctrl xclip x11-xserver-utils dbus dbus-x11 python3-dbus python3-gi \
+            sway xwayland grim \
             libgl1-mesa-dri libglx-mesa0 libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
             pulseaudio pulseaudio-utils ffmpeg tesseract-ocr tesseract-ocr-rus fonts-dejavu-core
-      - name: Build
-        run: cargo build --locked
-      - name: Tests
-        run: xvfb-run -a cargo test --locked
-      - name: The program on a virtual screen
+      - name: Unpack
+        run: |
+          tar -xzf blinker-linux-x86_64.tar.gz
+          ldd blinker-linux-x86_64/blinker
+      - name: On a virtual screen
+        run: timeout 420 bash scripts/linux-smoke.sh blinker-linux-x86_64/blinker smoke
+      - name: In a Wayland session
         if: success() || failure()
-        run: timeout 420 bash scripts/linux-smoke.sh target/debug/blinker smoke
-      - name: The program in a Wayland session
-        if: success() || failure()
-        run: timeout 90 bash scripts/linux-smoke-wayland.sh target/debug/blinker smoke
+        run: timeout 90 bash scripts/linux-smoke-wayland.sh blinker-linux-x86_64/blinker smoke
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke
+          name: smoke-${{ matrix.os }}
           path: smoke
           retention-days: 7
