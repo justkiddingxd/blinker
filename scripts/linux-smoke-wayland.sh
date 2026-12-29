@@ -17,8 +17,9 @@ export XDG_RUNTIME_DIR="$home/run" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
 unset DISPLAY WAYLAND_DISPLAY
 mkdir -p "$XDG_CONFIG_HOME/Blinker" "$home/run" "$home/shots"; chmod 700 "$home/run"
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml" | tr -d '\r' | head -n 1)
 log="$XDG_CACHE_HOME/Blinker/logs/blinker.log"
-printf 'save_dir = "%s"\nlang = "ru"\ntour_done = true\nsort_by_date = false\nsort_by_game = false\n' "$home/shots" > "$XDG_CONFIG_HOME/Blinker/config.toml"
+printf 'save_dir = "%s"\nlang = "ru"\ntour_done = true\nsort_by_date = false\nsort_by_game = false\nseen_version = "%s"\n' "$home/shots" "$version" > "$XDG_CONFIG_HOME/Blinker/config.toml"
 cat > "$home/sway" <<EOF
 output HEADLESS-1 resolution 1280x800 position 0,0
 output HEADLESS-1 background #35506b solid_color
@@ -64,6 +65,8 @@ check "portal: a pressed key takes a picture" '[ "$(find "$home/shots" -name "*.
 "$bin" --quit; sleep 2; kill $portal; sleep 0.5
 
 # GNOME before 48: no such portal, the keys go among its own shortcuts
+# (the settings' service starts with the session's folders, not these)
+dbus-update-activation-environment HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_RUNTIME_DIR
 export XDG_CURRENT_DESKTOP=ubuntu:GNOME
 media=org.gnome.settings-daemon.plugins.media-keys
 mine=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings

@@ -1583,6 +1583,8 @@ impl HomeApp {
             self.failed_at = now;
         }
         let failed = self.failed.clone();
+        #[cfg(target_os = "linux")]
+        self.no_keys_note(ui, &failed);
         let groups: [(&str, &[HotkeyAction]); 2] = [
             (
                 l("скриншоты", "screenshots"),
@@ -1616,35 +1618,46 @@ impl HomeApp {
             t("нажми сочетание. esc отменяет, backspace удаляет это сочетание.")
         } else if cfg!(windows) && self.cfg.hotkey_region.iter().any(|b| b == "PrintScreen") {
             t("prtsc не работает? в параметрах windows выключи «клавиша print screen открывает ножницы»")
-        } else if failed.contains(config::KEYS_NONE) && niri() {
-            l(
-                "niri не дал этих клавиш. с версии 26.12 он спросит про них сам, если стоит gnome-control-center. или добавь команды в его настройки, внутрь binds { }",
-                "niri gave none of these keys. from 26.12 on it asks about them itself with gnome-control-center installed. or add the commands to its config, inside binds { }",
-            )
-        } else if failed.contains(config::KEYS_NONE) {
-            l(
-                "этот рабочий стол не даёт программам своих клавиш. назначь в его настройках команды: blinker --capture (область), --screen (весь экран), --record (запись), --replay (повтор)",
-                "this desktop gives programs no keys of their own. put these commands on keys in its settings: blinker --capture (region), --screen (full screen), --record (recording), --replay (replay)",
-            )
-        } else if failed.contains(config::KEYS_REFUSED) {
-            l(
-                "рабочий стол спросил про эти клавиши, и ему ответили «нет». перезапусти blinker, чтобы он спросил ещё раз",
-                "the desktop asked about these keys and the answer was no. restart blinker to be asked again",
-            )
         } else {
             ""
         };
         if !note.is_empty() {
             ui.label(egui::RichText::new(note).font(font(12.0)).color(FAINT()));
         }
-        #[cfg(target_os = "linux")]
-        if self.recording.is_none() && failed.contains(config::KEYS_NONE) && niri() {
+        self.poll_recorder(&ctx);
+    }
+
+    /// Above the keys, when the desktop gives none of them: why, and what to
+    /// do about it.
+    #[cfg(target_os = "linux")]
+    fn no_keys_note(&self, ui: &mut egui::Ui, failed: &std::collections::HashSet<String>) {
+        let niri = win::desktop().contains("niri");
+        let note = if failed.contains(config::KEYS_REFUSED) {
+            l(
+                "рабочий стол спросил про эти клавиши, и ему ответили «нет». перезапусти blinker, чтобы он спросил ещё раз",
+                "the desktop asked about these keys and the answer was no. restart blinker to be asked again",
+            )
+        } else if !failed.contains(config::KEYS_NONE) {
+            return;
+        } else if niri {
+            l(
+                "niri не дал этих клавиш. с версии 26.12 он спросит про них сам, если стоит gnome-control-center. или вставь готовые строки в его настройки, внутрь binds { }",
+                "niri gave none of these keys. from 26.12 on it asks about them itself with gnome-control-center installed. or paste the lines into its config, inside binds { }",
+            )
+        } else {
+            l(
+                "этот рабочий стол не даёт программам своих клавиш. назначь в его настройках команды: blinker --capture (область), --screen (весь экран), --record (запись), --replay (повтор)",
+                "this desktop gives programs no keys of their own. put these commands on keys in its settings: blinker --capture (region), --screen (full screen), --record (recording), --replay (replay)",
+            )
+        };
+        ui.label(egui::RichText::new(note).font(font(12.5)).color(DIM()));
+        if niri && failed.contains(config::KEYS_NONE) {
             ui.add_space(8.0);
             if ui::button(ui, l("скопировать строки для niri", "copy the lines for niri"), ui::Kind::Ghost).clicked() {
                 crate::output::copy_text(&crate::shell::niri_binds(&self.cfg));
             }
         }
-        self.poll_recorder(&ctx);
+        ui.add_space(12.0);
     }
 
     /// One action's key combinations: chips (click to change, × to remove)
@@ -2733,11 +2746,6 @@ enum ChipAction {
     None,
     Edit,
     Remove,
-}
-
-/// The desktop is niri: its keys are lines in its config.
-fn niri() -> bool {
-    cfg!(target_os = "linux") && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_lowercase().contains("niri"))
 }
 
 /// A key combination: click to re-record, × to remove.

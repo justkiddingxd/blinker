@@ -851,7 +851,9 @@ pub fn modified() -> Option<std::time::SystemTime> {
 
 /// Among the failed hotkeys: the desktop gives programs none at all (some on
 /// Wayland), or the user said no to its question.
+#[cfg(target_os = "linux")]
 pub const KEYS_NONE: &str = "!none";
+#[cfg(target_os = "linux")]
 pub const KEYS_REFUSED: &str = "!refused";
 
 fn failed_hotkeys_path() -> PathBuf {
