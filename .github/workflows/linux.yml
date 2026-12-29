@@ -31,7 +31,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libclang-dev cmake pkg-config \
-            xvfb xauth openbox picom xterm xdotool xclip x11-xserver-utils dbus dbus-x11 \
+            xvfb xauth openbox picom xterm xdotool wmctrl xclip python3-dbus python3-gi \
+            sway xwayland grim x11-xserver-utils dbus dbus-x11 \
             libgl1-mesa-dri libglx-mesa0 libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
             pulseaudio pulseaudio-utils ffmpeg tesseract-ocr tesseract-ocr-rus fonts-dejavu-core
       - name: Build
@@ -41,6 +42,9 @@ jobs:
       - name: The program on a virtual screen
         if: success() || failure()
         run: timeout 420 bash scripts/linux-smoke.sh target/debug/blinker smoke
+      - name: The program in a Wayland session
+        if: success() || failure()
+        run: timeout 90 bash scripts/linux-smoke-wayland.sh target/debug/blinker smoke
       - uses: actions/upload-artifact@v4
         if: always()
         with:

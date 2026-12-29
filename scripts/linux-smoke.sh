@@ -3,7 +3,8 @@
 # hotkeys, a capture, recordings, the replay, its windows. Pictures of the
 # screen and the log end up in the folder given.
 #   scripts/linux-smoke.sh <blinker> <out folder>
-# Needs: xvfb openbox picom xterm xdotool xclip pulseaudio ffmpeg tesseract-ocr
+# Needs: xvfb openbox picom xterm xdotool wmctrl xclip pulseaudio ffmpeg
+# tesseract-ocr python3-dbus python3-gi
 set -uo pipefail
 
 if [ -z "${BLINKER_SMOKE_INSIDE:-}" ]; then
@@ -45,6 +46,7 @@ cat > "$conf" <<EOF
 save_dir = "$home/shots"
 lang = "ru"
 tour_done = true
+seen_version = "$(sed -n 's/^version = "\(.*\)"/\1/p' "$(dirname "$0")/../Cargo.toml" | head -n 1)"
 toast_seconds = 6.0
 rec_mic = false
 sort_by_date = false
@@ -53,7 +55,16 @@ EOF
 
 # a desktop: a window manager, a compositor, something to look at, a tone
 xsetroot -solid '#35506b'
+# its own PrtSc keys (they start scrot) would be in the way
+mkdir -p "$XDG_CONFIG_HOME/openbox"
+python3 - /etc/xdg/openbox/rc.xml "$XDG_CONFIG_HOME/openbox/rc.xml" <<'PY'
+import re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+s = re.sub(r'<keybind key="[^"]*Print">.*?</keybind>', "", s, flags=re.S)
+open(sys.argv[2], "w", encoding="utf-8").write(s)
+PY
 openbox >/dev/null 2>&1 &
+python3 "$(dirname "$0")/linux-tray-watcher.py" "$out" >"$out/watcher.txt" 2>&1 &
 picom --backend xrender >"$out/picom.log" 2>&1 &
 pulseaudio --daemonize=yes --exit-idle-time=-1 --load="module-null-sink sink_name=out" --load="module-native-protocol-unix" >"$out/pulse.log" 2>&1
 sleep 1
@@ -65,6 +76,7 @@ sleep 1
 tray=$!
 check "the tray process starts" until_ 10 test -S "$XDG_RUNTIME_DIR/blinker/blinkershell.sock"
 sleep 1.5
+check "its icon and menu are in the tray" until_ 5 grep -q "выход" "$out/tray-menu.txt"
 check "every hotkey is taken" test ! -s "$XDG_CACHE_HOME/Blinker/hotkeys-failed.txt"
 
 # --- a capture by its hotkey, copied with ctrl+c
@@ -88,7 +100,7 @@ f=$(newest '*.png'); check "it is 1280x800" test "$(ffprobe -v error -show_entri
 sleep 1; shot 05-toast-screen; sleep 7
 
 # --- an area, recorded with sound
-ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440 -f pulse -device out tone >/dev/null 2>&1 &
+ffmpeg -hide_banner -loglevel error -re -f lavfi -i sine=frequency=440 -f pulse -device out -buffer_duration 40 tone >/dev/null 2>&1 &
 tone=$!
 sleep 1
 xdotool key ctrl+shift+Print; sleep 3
@@ -108,6 +120,10 @@ if [ -n "$f" ]; then
   ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,duration -of csv=p=0 "$f"
   check "it is some 6 s long" test "$(secs "$f")" -ge 4
   check "its sound is heard" bash -c "ffmpeg -hide_banner -i '$f' -map 0:a:0 -af volumedetect -f null - 2>&1 | grep max_volume | grep -vE '\-(9|[5-8])[0-9]\.'"
+  # where the silence at the start ends
+  quiet=$(ffmpeg -hide_banner -i "$f" -map 0:a:0 -af silencedetect=noise=-50dB:d=0.05 -f null - 2>&1 | sed -n 's/.*silence_end: \([0-9.]*\).*/\1/p' | head -n 1)
+  echo "      sound from ${quiet:-0} s on"
+  check "its sound starts with it" awk "BEGIN { exit !(${quiet:-0} < 0.6) }"
 fi
 sleep 7
 
@@ -131,14 +147,27 @@ for tab in capture record hotkeys text system; do
   "$bin" --settings $tab >>"$out/windows.txt" 2>&1 &
   sleep 3; shot "10-settings-$tab"
 done
-xdotool search --name '^blinker' windowclose >/dev/null 2>&1; sleep 1
+wmctrl -l > "$out/windows-open.txt"
+wmctrl -c blinker; sleep 2; shot 10-settings-closed
 "$bin" --history >>"$out/windows.txt" 2>&1 & sleep 4; shot 11-history
 pkill -f -- '--history'
 f=$(newest '*.png'); [ -n "$f" ] && { "$bin" --edit "$f" >>"$out/windows.txt" 2>&1 & sleep 4; shot 12-editor; pkill -f -- '--edit'; }
-f=$(newest '*.mp4'); [ -n "$f" ] && { "$bin" --video "$f" >>"$out/windows.txt" 2>&1 & sleep 5; xdotool key space; sleep 2; shot 13-video; pkill -f -- '--video'; }
+f=$(newest '*.mp4'); [ -n "$f" ] && { "$bin" --video "$f" >>"$out/windows.txt" 2>&1 & sleep 5
+  kill $tone; sleep 1
+  parec --device=out.monitor --raw --format=s16le --rate=48000 --channels=2 > "$home/played.pcm" & rec=$!
+  xdotool key space; sleep 3; shot 13-video; kill $rec; pkill -f -- '--video'
+  check "the video editor plays its sound" bash -c "ffmpeg -hide_banner -f s16le -ar 48000 -ac 2 -i '$home/played.pcm' -af volumedetect -f null - 2>&1 | tee '$out/played.txt' | grep max_volume | grep -vE '\-(9|[5-8])[0-9]\.'"
+  echo "      sound errors while it played: $(grep -c 'audio stream error' "$out/windows.txt")"; }
+
+# --- the tray menu
+n=$(count '*.png')
+echo "весь экран" > "$out/press"
+check "the whole screen from the tray menu" until_ 8 more '*.png' "$n"
+sleep 7
 
 # --- the replay: turned on in the settings file, the tray told to look again
 n=$(count '*.mp4')
+rm -f "$out/tray-menu.txt"
 "$bin" --quit; until_ 5 bash -c "! kill -0 $tray"
 check "it quits when asked" bash -c "! kill -0 $tray"
 echo 'replay_enabled = true' > "$home/r"; grep -v '^replay_enabled' "$conf" >> "$home/r"; cp "$home/r" "$conf"
@@ -157,7 +186,6 @@ fi
 top -b -n 1 -c -w 160 | head -n 20 > "$out/top.txt"
 "$bin" --quit; sleep 2
 check "nothing of it is left running" bash -c "! pgrep -x blinker"
-kill $tone 2>/dev/null
 
 cp "$log" "$out/blinker.log" 2>/dev/null
 check "no errors in the log" bash -c "[ -s '$log' ] && ! grep -E ' error: ' '$log'"

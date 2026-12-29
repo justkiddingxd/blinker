@@ -521,7 +521,7 @@ pub fn relaunch(quiet: bool) {
 mod tests {
     #[test]
     fn site_file() {
-        let body = r#"{"version":"9.1.0","tag":"v9.1.0","assets":{"Blinker-macos.zip":{"url":"https://x/m.zip","size":12},"blinker.exe":{"url":"https://x/b.exe","size":34}}}"#;
+        let body = r#"{"version":"9.1.0","tag":"v9.1.0","assets":{"Blinker-macos.zip":{"url":"https://x/m.zip","size":12},"blinker.exe":{"url":"https://x/b.exe","size":34},"blinker-linux-x86_64.tar.gz":{"url":"https://x/l.gz","size":56}}}"#;
         let r = super::site_release(body).unwrap();
         assert_eq!(r.tag, "v9.1.0");
         let (url, size) = r.asset.unwrap();
