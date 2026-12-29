@@ -93,3 +93,25 @@ jobs:
           name: smoke-${{ matrix.os }}
           path: smoke
           retention-days: 7
+
+  # a released blinker updates itself to the latest release
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "archlinux:latest"]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 10
+    steps:
+      - name: Packages
+        run: |
+          if command -v pacman >/dev/null; then
+            pacman -Syu --noconfirm --needed git curl tar gzip procps-ng dbus xorg-server-xvfb xorg-xauth mesa libglvnd alsa-lib libxkbcommon-x11 libxcursor libxi libxrandr ttf-dejavu ffmpeg xdg-utils
+          else
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git curl procps dbus dbus-x11 xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1 libgl1 libasound2t64 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fonts-dejavu-core ffmpeg xdg-utils
+          fi
+      - uses: actions/checkout@v4
+      - name: From 0.4.10
+        run: timeout 200 bash scripts/linux-update.sh v0.4.10 update
