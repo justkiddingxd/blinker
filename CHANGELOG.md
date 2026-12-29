@@ -14,6 +14,12 @@ Each version's section has a Russian half, `---`, then an English one: the app s
 - Толщину стрелки, карандаша и других линий теперь видно, и её легко выбрать: при захвате — кнопка рядом с цветом (от 1 до 24, у каждого инструмента своя), в редакторе картинок — ползунок от 1 до 32.
 - Новые иконки карандаша, маркера, размытия и чёрной заливки: теперь их не спутать.
 
+**Уведомления**
+- Новый вид: снимок без рамки, а под ним отдельная капсула. Она говорит, что произошло, при наведении превращается в кнопки, а при загрузке заполняется.
+- Другой вид на выбор: снимок на панели, кнопки всегда на виду. Настройки → уведомление → вид уведомлений.
+- В том же виде теперь сообщения редакторов, сохранение видео и окно «что нового».
+- Если загрузка не удалась, её можно повторить с той же карточки.
+
 **Запись и повтор**
 - Windows: blinker больше не падает в драйвере NVIDIA во время игры с включённым повтором, а его работа на видеокарте меньше ждёт за игрой (это было сделано в 0.4.9, которая так и не вышла).
 - Если кодировщик повтора пришлось открыть заново, это делается в стороне: под игрой это могло занять до 24 секунд, и всё это время кадры стояли.
@@ -30,6 +36,12 @@ Each version's section has a Russian half, `---`, then an English one: the app s
 **Capture and picture editor**
 - The thickness of the arrow, the pencil and other lines is now in plain sight: a button next to the color while capturing (1 to 24, each tool keeps its own), a slider from 1 to 32 in the picture editor.
 - New icons for the pencil, the marker, the blur and the blackout, so they can't be mixed up.
+
+**Notifications**
+- A new look: the picture without a frame, and a separate capsule under it. It says what happened, turns into the buttons on hover, and fills up during an upload.
+- Another look to pick: the picture on a panel with the buttons always in sight. Settings → notification → notification style.
+- The editors' messages, saving a video and the "what's new" window have the same look now.
+- A failed upload can be tried again from the same card.
 
 **Recording and replay**
 - Windows: blinker no longer crashes in NVIDIA's driver during a game with the replay on, and its work on the graphics card waits less behind the game's (done in 0.4.9, which never came out).

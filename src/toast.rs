@@ -1,14 +1,17 @@
 //! Post-capture card: a floating preview in a corner of the screen.
-//! Hover reveals actions, the preview can be dragged out as a file.
+//! The picture has no frame around it. What happened and the actions stand
+//! apart from it: in a capsule under it that turns into the actions on hover
+//! (`ToastStyle::Pill`), or on a panel along its bottom (`ToastStyle::Panel`).
+//! The preview can be dragged out as a file.
 
-use crate::config::{Config, Corner};
+use crate::config::{Config, Corner, ToastStyle};
 use crate::icons::{self, Icon};
 use crate::runtime::{self, Shared};
 use crate::theme::{self, *};
 use crate::ui;
 use crate::win::{self, IRect, Monitor};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2,
+    self, Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2,
 };
 use image::RgbaImage;
 use std::cell::Cell;
@@ -34,27 +37,113 @@ pub enum ToastResult {
 
 /// Gap between the card and the screen edge.
 const GAP: f32 = 16.0;
-const PAD: f32 = 8.0;
-const CAPTION_H: f32 = 50.0;
-const RADIUS: u8 = 14;
-/// Room above the card for a badge ("Clipped!").
-const BADGE_H: f32 = 40.0;
+/// The capsule: its height and the gap between it and the picture.
+const PILL_H: f32 = 38.0;
+const PILL_GAP: f32 = 8.0;
+/// The panel along the picture's bottom.
+const PANEL_H: f32 = 44.0;
+/// An action's button and the space between two.
+const BTN: f32 = 32.0;
+const BTN_GAP: f32 = 2.0;
+/// Space between a mark, the text and its detail.
+const SPACE: f32 = 8.0;
+/// A picture is never shown smaller than this (a very wide or tall one gets
+/// bars around it).
+const MIN_PICTURE: Vec2 = vec2(110.0, 46.0);
 /// How long a click's answer (a tick, a chip over the picture) stays.
 const FLASH: f64 = 1.3;
 
+/// Where things are in the window, in points.
 struct Layout {
-    card: Vec2,
-    image: Vec2,
+    window: Vec2,
+    picture: Rect,
+    /// The row under the picture: the capsule's or the panel.
+    bar: Rect,
+    /// The capsule sits at the left end of its row (the card is on the left
+    /// of the screen).
+    left: bool,
 }
 
 fn layout(cfg: &Config, img: &RgbaImage) -> Layout {
     let w = cfg.toast_size.width();
-    let iw = w - PAD * 2.0;
-    let aspect = img.height() as f32 / img.width().max(1) as f32;
-    // the whole picture is shown: a very wide or tall one gets bars around it
-    let ih = (iw * aspect).clamp(iw * 0.3, iw).round();
-    let h = PAD + ih + if cfg.toast_caption { CAPTION_H } else { PAD };
-    Layout { card: vec2(w, h), image: vec2(iw, ih) }
+    let (iw, ih) = (img.width().max(1) as f32, img.height().max(1) as f32);
+    let left = matches!(cfg.toast_corner, Corner::TopLeft | Corner::BottomLeft);
+    match cfg.toast_style {
+        ToastStyle::Pill => {
+            // as large as fits in a square: no bars around a tall picture
+            let k = (w / iw).min(w / ih);
+            let size = (vec2(iw, ih) * k).max(MIN_PICTURE).round();
+            let picture = Rect::from_min_size(pos2(if left { 0.0 } else { w - size.x }, 0.0), size);
+            let bar = Rect::from_min_size(pos2(0.0, size.y + PILL_GAP), vec2(w, PILL_H));
+            Layout { window: vec2(w, bar.bottom()), picture, bar, left }
+        }
+        ToastStyle::Panel => {
+            // the whole picture is shown: a very wide or tall one gets bars
+            let h = (w * ih / iw).clamp(w * 0.3, w).round();
+            let picture = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            let bar = Rect::from_min_size(pos2(0.0, h), vec2(w, PANEL_H));
+            Layout { window: vec2(w, bar.bottom()), picture, bar, left }
+        }
+    }
+}
+
+/// The small sign before the text.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    None,
+    /// Something went wrong.
+    Dot,
+    Tick,
+    Star,
+    /// Still being done.
+    Spin,
+}
+
+/// What the card says.
+struct Status {
+    mark: Mark,
+    text: String,
+    detail: String,
+    /// Done so far, 0..1.
+    progress: Option<f32>,
+}
+
+/// A status laid out: its width with the detail, and without it.
+struct Laid {
+    mark: Mark,
+    text: Arc<egui::Galley>,
+    detail: Option<Arc<egui::Galley>>,
+}
+
+impl Laid {
+    fn new(p: &egui::Painter, s: &Status, room: f32) -> Laid {
+        let text = p.layout_no_wrap(s.text.clone(), font_medium(13.0), Color32::PLACEHOLDER);
+        let detail = (!s.detail.is_empty()).then(|| p.layout_no_wrap(s.detail.clone(), mono(11.5), Color32::PLACEHOLDER));
+        let mut laid = Laid { mark: s.mark, text, detail };
+        if laid.width() > room {
+            laid.detail = None;
+        }
+        laid
+    }
+
+    fn width(&self) -> f32 {
+        let mark = if self.mark == Mark::None { 0.0 } else { mark_width(self.mark) + SPACE };
+        mark + self.text.size().x + self.detail.as_ref().map_or(0.0, |d| SPACE + d.size().x)
+    }
+
+    fn paint(&self, p: &egui::Painter, left: f32, y: f32, now: f64, fg: Color32, dim: Color32) {
+        let mut x = left;
+        if self.mark != Mark::None {
+            let w = mark_width(self.mark);
+            paint_mark(p, self.mark, pos2(x + w / 2.0, y), now, fg);
+            x += w + SPACE;
+        }
+        p.galley(pos2(x, y - self.text.size().y / 2.0), self.text.clone(), fg);
+        x += self.text.size().x + SPACE;
+        if let Some(d) = &self.detail {
+            p.galley(pos2(x, y - d.size().y / 2.0 + 0.5), d.clone(), dim);
+        }
+    }
 }
 
 pub fn run(
@@ -78,7 +167,7 @@ pub fn run(
     let result2 = result.clone();
     let lay = layout(&cfg, &image);
     // Downscale on the CPU so the GPU texture stays small.
-    let tw = ((lay.image.x * 2.0) as u32).min(image.width()).max(1);
+    let tw = ((lay.picture.width() * 2.0) as u32).min(image.width()).max(1);
     let th = ((image.height() as f32 * tw as f32 / image.width() as f32).round() as u32).max(1);
     let thumb = image::imageops::thumbnail(&*image, tw, th);
     // Small PNG used as the cursor image while dragging the file out.
@@ -91,10 +180,9 @@ pub fn run(
         drag_thumb.height(),
         image::ExtendedColorType::Rgba8,
     );
-    // The window is exactly the card (and its badge): no invisible margins
-    // that catch the mouse.
-    let top = if badge.is_some() { BADGE_H } else { 0.0 };
-    let window = lay.card + vec2(0.0, top);
+    // The window is the picture and the row under it; its shape leaves out
+    // what is empty, so that doesn't catch the mouse.
+    let window = lay.window;
     let viewport = egui::ViewportBuilder::default()
         .with_title("blinker")
         .with_decorations(false)
@@ -110,16 +198,7 @@ pub fn run(
         if let Some(h) = hwnd {
             win::disable_transitions(h);
             win::no_dwm_border(h);
-            if badge.is_some() {
-                // the badge's room is clear: a window shadow would frame it
-                win::no_shadow(h);
-            }
             win::cloak(h, true);
-            // macOS 26: the card is a pane of glass over the desktop
-            #[cfg(target_os = "macos")]
-            if theme::glass() {
-                win::window_glass(h, (0.0, top, window.x, window.y - top), RADIUS as f32, 0);
-            }
         }
         let tex = cc.egui_ctx.load_texture("toast-thumb", theme::color_image(&thumb), egui::TextureOptions::LINEAR);
         let mut app = ToastApp {
@@ -129,7 +208,6 @@ pub fn run(
             shared: shared2,
             cfg,
             lay,
-            window,
             tex,
             title,
             path,
@@ -149,9 +227,8 @@ pub fn run(
             size_text: String::new(),
             copied_at: None,
             badge,
-            top,
             flash: None,
-            pulse: None,
+            shaped: Vec::new(),
         };
         app.place(app.slide_dir() * 22.0);
         app
@@ -165,7 +242,6 @@ struct ToastApp {
     shared: Arc<Shared>,
     cfg: Config,
     lay: Layout,
-    window: Vec2,
     tex: TextureHandle,
     thumb_size: Vec2,
     title: String,
@@ -189,18 +265,16 @@ struct ToastApp {
     size_text: String,
     copied_at: Option<f64>,
     badge: Option<&'static str>,
-    /// Height of the badge's room above the card.
-    top: f32,
     /// The answer to the last click: a chip over the picture, and since when.
     flash: Option<(String, f64)>,
-    /// The button clicked last (a ring spreads from it), and since when.
-    pulse: Option<(Icon, Rect, f64)>,
+    /// The window's shape as it was set last.
+    shaped: Vec<IRect>,
 }
 
 impl ToastApp {
     fn target(&self, scale: f32) -> IRect {
-        let w = (self.window.x * scale).round() as i32;
-        let h = (self.window.y * scale).round() as i32;
+        let w = (self.lay.window.x * scale).round() as i32;
+        let h = (self.lay.window.y * scale).round() as i32 + win::TOP_ROW;
         let gap = (GAP * scale).round() as i32;
         let work = self.monitor.work;
         let (left, top) = match self.cfg.toast_corner {
@@ -270,69 +344,118 @@ impl ToastApp {
         Some(path)
     }
 
-    /// A pill over the card that pops in: what just happened ("Clipped!").
-    fn paint_badge(&self, painter: &egui::Painter, card: Rect, text: &str, now: f64, alpha: f32) {
-        let t = ((now - self.t0 - 0.08) / 0.45) as f32;
-        if t <= 0.0 {
-            return;
+    /// Only `parts` of the window are there: the rest shows and clicks through.
+    fn shape(&mut self, parts: &[Rect]) {
+        let Some(h) = self.hwnd else { return };
+        let s = win::window_scale(h);
+        let px: Vec<IRect> = parts
+            .iter()
+            .map(|r| {
+                let (l, t) = ((r.left() * s).floor() as i32, (r.top() * s).floor() as i32);
+                IRect::from_ltrb(l, t, (r.right() * s).ceil() as i32, (r.bottom() * s).ceil() as i32)
+            })
+            .collect();
+        if px != self.shaped {
+            win::set_shape(h, &px);
+            self.shaped = px;
         }
-        let pop = ease_out_back(t);
-        let a = alpha * t.clamp(0.0, 1.0);
-        let galley = painter.layout_no_wrap(text.to_string(), font_semibold(14.0), ON_ACCENT());
-        let size = vec2(galley.size().x + 44.0, 30.0) * (0.7 + 0.3 * pop);
-        let center = pos2(card.center().x, card.top() - BADGE_H / 2.0 + (1.0 - pop.min(1.0)) * 8.0);
-        let pill = Rect::from_center_size(center, size);
-        painter.rect_filled(pill.translate(vec2(0.0, 2.0)), 15, Color32::from_black_alpha((60.0 * a) as u8));
-        painter.rect_filled(pill, 15, ACCENT().gamma_multiply(a));
-        // the logo's sparkle, then the words
-        let s = 6.0 * (0.7 + 0.3 * pop);
-        let c = pos2(pill.left() + 18.0, pill.center().y);
-        let w = s * 0.18;
-        let star = vec![
-            c + vec2(0.0, -s),
-            c + vec2(w, -w),
-            c + vec2(s, 0.0),
-            c + vec2(w, w),
-            c + vec2(0.0, s),
-            c + vec2(-w, w),
-            c + vec2(-s, 0.0),
-            c + vec2(-w, -w),
-        ];
-        // a 4-point star is concave: two convex diamonds make it
-        painter.add(egui::Shape::convex_polygon(vec![star[0], star[1], star[4], star[5]], ON_ACCENT().gamma_multiply(a), Stroke::NONE));
-        painter.add(egui::Shape::convex_polygon(vec![star[2], star[3], star[6], star[7]], ON_ACCENT().gamma_multiply(a), Stroke::NONE));
-        painter.add(egui::Shape::convex_polygon(vec![star[0], star[2], star[4], star[6]].iter().map(|p| c + (*p - c) * 0.32).collect(), ON_ACCENT().gamma_multiply(a), Stroke::NONE));
-        let text_pos = pos2(c.x + s + 8.0, pill.center().y - galley.size().y / 2.0);
-        painter.galley(text_pos, galley, ON_ACCENT().gamma_multiply(a));
     }
 
-    /// The answer to a click: a ring spreading from the button and a chip
-    /// over the picture saying what happened.
+    /// What to say now, in a couple of words.
+    fn status(&self, now: f64) -> Status {
+        let say = |mark, text: &str, detail: String, progress| Status { mark, text: text.to_string(), detail, progress };
+        if let Some(job) = &self.upload {
+            return match job.result() {
+                None => {
+                    let f = job.fraction().clamp(0.0, 1.0);
+                    say(Mark::None, crate::i18n::t("загрузка"), format!("{:.0}%", f * 100.0), Some(f))
+                }
+                Some(Ok(_)) => say(Mark::Tick, crate::i18n::t("ссылка в буфере"), String::new(), None),
+                Some(Err(_)) => say(Mark::Dot, crate::i18n::t("не загрузилось"), String::new(), None),
+            };
+        }
+        if self.copied_at.is_some_and(|t| now - t < 1.5) {
+            return say(Mark::Tick, crate::i18n::t("скопировано"), String::new(), None);
+        }
+        if let Some(text) = self.badge {
+            return say(Mark::Star, text, String::new(), None);
+        }
+        // "video · 0:17", "copied · 1280 × 720": of a picture the size of its
+        // file says more here than its own
+        let (text, detail) = self.title.split_once(" · ").unwrap_or((&self.title, ""));
+        let detail = if self.video { detail.to_string() } else if self.cfg.toast_caption { self.size_text.clone() } else { String::new() };
+        say(if self.gif && self.is_saving() { Mark::Spin } else { Mark::None }, text, detail, None)
+    }
+
+    fn actions(&self) -> Vec<(Icon, &'static str)> {
+        let mut actions = if self.gif {
+            vec![(Icon::Copy, crate::i18n::t("копировать файл"))]
+        } else if self.video {
+            vec![(Icon::Edit, crate::i18n::t("обрезать и править")), (Icon::Copy, crate::i18n::t("копировать файл"))]
+        } else {
+            vec![(Icon::Edit, crate::i18n::t("править")), (Icon::Copy, crate::i18n::t("копировать"))]
+        };
+        if self.path.is_some() {
+            actions.push((Icon::Folder, crate::i18n::t("показать в папке")));
+        }
+        if !self.video {
+            actions.push((Icon::Pin, crate::i18n::t("закрепить поверх окон")));
+        }
+        // (a failed upload can be tried again)
+        if crate::upload::configured(&self.cfg) && self.upload.as_ref().is_none_or(|j| matches!(j.result(), Some(Err(_)))) {
+            actions.push((Icon::Upload, crate::i18n::t("загрузить и скопировать ссылку")));
+        }
+        actions
+    }
+
+    fn act(&mut self, ctx: &egui::Context, icon: Icon, now: f64) {
+        match icon {
+            Icon::Edit => self.close(ctx, ToastResult::Edit),
+            Icon::Close => self.close(ctx, ToastResult::Closed),
+            Icon::Copy => {
+                let ok = match (&self.path, self.video) {
+                    (Some(p), true) => crate::output::copy_file(p),
+                    _ => crate::output::copy_image(&self.image),
+                };
+                if ok {
+                    self.copied_at = Some(now);
+                }
+                let msg = if ok { crate::i18n::t("скопировано") } else { crate::i18n::l("не скопировалось", "couldn't copy") };
+                self.flash = Some((msg.to_string(), now));
+            }
+            Icon::Folder => {
+                if let Some(p) = self.path.clone() {
+                    win::reveal_in_explorer(&p);
+                    self.close(ctx, ToastResult::Closed);
+                }
+            }
+            Icon::Upload => {
+                if let Some(p) = self.file_for_drag() {
+                    self.upload = Some(crate::upload::start(&self.cfg, p, None));
+                    self.remaining = self.remaining.max(3.0);
+                    self.flash = Some((crate::i18n::l("загружаю…", "uploading…").to_string(), now));
+                }
+            }
+            Icon::Pin => {
+                let (cx, cy) = win::cursor_pos();
+                crate::pin::spawn(&self.image, IRect::new(cx - 60, cy - 60, 0, 0));
+                self.close(ctx, ToastResult::Closed);
+            }
+            _ => {}
+        }
+    }
+
+    /// The answer to a click: a chip over the picture saying what happened.
     fn paint_feedback(&mut self, painter: &egui::Painter, img: Rect, now: f64, alpha: f32) {
-        if let Some((_, r, at)) = self.pulse {
-            let t = ((now - at) / 0.45) as f32;
-            if t >= 1.0 {
-                self.pulse = None;
-            } else {
-                let e = ui::ease_out_cubic(t);
-                let radius = 16.0 + 14.0 * e;
-                painter.circle_stroke(r.center(), radius, Stroke::new(2.0 * (1.0 - e), ACCENT().gamma_multiply(alpha * (1.0 - e))));
-            }
+        let Some((text, at)) = &self.flash else { return };
+        let t = (now - at) as f32;
+        if t as f64 >= FLASH {
+            self.flash = None;
+            return;
         }
-        if let Some((text, at)) = &self.flash {
-            let t = (now - at) as f32;
-            if t as f64 >= FLASH {
-                self.flash = None;
-                return;
-            }
-            let a = alpha * (t / 0.12).min(1.0) * ((FLASH as f32 - t) / 0.25).min(1.0);
-            let g = painter.layout_no_wrap(text.clone(), font_medium(12.5), TEXT());
-            let rise = (1.0 - ui::ease_out_cubic((t / 0.25).min(1.0))) * 6.0;
-            let chip = Rect::from_center_size(pos2(img.center().x, img.top() + 22.0 + rise), g.size() + vec2(22.0, 12.0));
-            painter.rect_filled(chip, 12, Color32::from_rgba_unmultiplied(18, 18, 17, (235.0 * a) as u8));
-            painter.rect_stroke(chip, 12, Stroke::new(1.0, Color32::from_white_alpha((24.0 * a) as u8)), StrokeKind::Inside);
-            painter.galley(chip.center() - g.size() / 2.0, g, TEXT().gamma_multiply(a));
-        }
+        let a = alpha * (t / 0.12).min(1.0) * ((FLASH as f32 - t) / 0.25).min(1.0);
+        let rise = (1.0 - ui::ease_out_cubic((t / 0.25).min(1.0))) * 6.0;
+        paint_chip(painter, img.translate(vec2(0.0, rise)), text, a);
     }
 
     /// Direction the card slides in from (towards its screen edge).
@@ -344,9 +467,14 @@ impl ToastApp {
     }
 }
 
-/// Round action button drawn over the preview: lit on hover, pressed in while
-/// held, a tick in place of the icon while `done`.
-fn overlay_button(ui: &mut egui::Ui, rect: Rect, icon: Icon, tip: &str, alpha: f32, done: bool) -> egui::Response {
+fn buttons_width(n: usize) -> f32 {
+    n as f32 * BTN + n.saturating_sub(1) as f32 * BTN_GAP
+}
+
+/// An action: lit on hover, pressed in while held, a tick in place of the
+/// icon while `done`. `tip` is only its id here: what it does shows over the
+/// picture, a tooltip would be cut off at the edge of so small a window.
+fn action_button(ui: &mut egui::Ui, rect: Rect, icon: Icon, tip: &str, alpha: f32, radius: u8, done: bool) -> egui::Response {
     let resp = ui.interact(rect, ui.scope_id().with(tip), Sense::click());
     let (h, down) = (resp.hovered(), resp.is_pointer_button_down_on());
     let p = ui.painter();
@@ -358,28 +486,62 @@ fn overlay_button(ui: &mut egui::Ui, rect: Rect, icon: Icon, tip: &str, alpha: f
     } else {
         Color32::TRANSPARENT
     };
-    p.rect_filled(r, 8, fill.gamma_multiply(alpha));
+    p.rect_filled(r, radius, fill.gamma_multiply(alpha));
     let fg = if h || down || done { ON_ACCENT() } else { TEXT() };
     if done {
-        paint_tick(p, r, fg.gamma_multiply(alpha));
+        paint_tick(p, r.center(), 5.5, fg.gamma_multiply(alpha));
     } else {
         icons::paint(p, r, icon, if down { 13.5 } else { 15.0 }, fg.gamma_multiply(alpha));
     }
-    resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip)
+    resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// A check mark in the middle of `r`.
-fn paint_tick(p: &egui::Painter, r: Rect, c: Color32) {
-    let c0 = r.center();
-    let pts = vec![c0 + vec2(-5.0, 0.5), c0 + vec2(-1.5, 4.0), c0 + vec2(5.5, -3.5)];
-    p.add(egui::Shape::line(pts, Stroke::new(2.0, c)));
+/// Words on a dark chip at the bottom of the picture, wrapped to its width.
+fn paint_chip(p: &egui::Painter, img: Rect, text: &str, a: f32) {
+    let g = p.layout(text.to_string(), font_medium(12.0), Color32::PLACEHOLDER, (img.width() - 36.0).max(60.0));
+    let size = g.size() + vec2(20.0, 10.0);
+    let chip = Rect::from_center_size(pos2(img.center().x, img.bottom() - 8.0 - size.y / 2.0), size);
+    p.rect_filled(chip, 8, Color32::from_rgba_unmultiplied(18, 18, 17, (235.0 * a) as u8));
+    p.galley(chip.min + vec2(10.0, 5.0), g, TEXT().gamma_multiply(a));
 }
 
-/// `0..1` overshooting a little past 1 on the way (a pop).
-fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let (c1, c3) = (1.70158, 2.70158);
-    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+fn mark_width(m: Mark) -> f32 {
+    match m {
+        Mark::None => 0.0,
+        Mark::Dot => 8.0,
+        _ => 12.0,
+    }
+}
+
+fn paint_mark(p: &egui::Painter, m: Mark, c: egui::Pos2, now: f64, fg: Color32) {
+    match m {
+        Mark::None => {}
+        Mark::Dot => {
+            p.circle_filled(c, 4.0, DANGER().gamma_multiply(fg.a() as f32 / 255.0));
+        }
+        Mark::Tick => paint_tick(p, c, 5.0, fg),
+        Mark::Star => {
+            // the logo's four-point star: concave, so two diamonds make it
+            let (s, w) = (6.5, 1.6);
+            for d in [vec2(0.0, s), vec2(s, 0.0)] {
+                let side = vec2(d.y, d.x) / s * w;
+                p.add(egui::Shape::convex_polygon(vec![c - d, c + side, c + d, c - side], fg, Stroke::NONE));
+            }
+            p.circle_filled(c, w * 1.25, fg);
+        }
+        Mark::Spin => {
+            p.circle_stroke(c, 5.0, Stroke::new(1.8, fg.gamma_multiply(0.25)));
+            let from = now as f32 * 5.0;
+            let arc = (0..=10).map(|i| c + 5.0 * Vec2::angled(from + i as f32 * 0.16)).collect();
+            p.add(egui::Shape::line(arc, Stroke::new(1.8, fg)));
+        }
+    }
+}
+
+/// A check mark `s` points to each side of `c`.
+fn paint_tick(p: &egui::Painter, c: egui::Pos2, s: f32, col: Color32) {
+    let pts = vec![c + vec2(-0.9, 0.1) * s, c + vec2(-0.27, 0.72) * s, c + vec2(1.0, -0.64) * s];
+    p.add(egui::Shape::line(pts, Stroke::new(s * 0.35, col)));
 }
 
 impl eframe::App for ToastApp {
@@ -420,15 +582,12 @@ impl eframe::App for ToastApp {
             if let Some(p) = &self.path
                 && let Ok(meta) = std::fs::metadata(p)
             {
-                let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
                 let kb = meta.len() as f64 / 1024.0;
                 self.size_text = if kb < 1000.0 {
-                    lf!("{ext} · {kb:.0} кб", "{ext} · {kb:.0} kb")
+                    lf!("{kb:.0} кб", "{kb:.0} kb")
                 } else {
-                    lf!("{ext} · {:.1} мб", "{ext} · {:.1} mb", kb / 1024.0).replace('.', ",")
+                    lf!("{:.1} мб", "{:.1} mb", kb / 1024.0).replace('.', ",")
                 };
-            } else if self.path.is_none() {
-                self.size_text = crate::i18n::t("только в буфере").into();
             }
         }
 
@@ -437,11 +596,37 @@ impl eframe::App for ToastApp {
         let alpha = appear * (1.0 - fade_out);
         let shift = self.slide_dir() * ((1.0 - appear) * 22.0 + fade_out * 12.0);
         self.place(shift);
-        let mut card = ctx.content_rect();
-        card.min.y += self.top;
-        let img_rect = Rect::from_min_size(card.min + Vec2::splat(PAD), self.lay.image);
+        let origin = ctx.content_rect().min.to_vec2();
+        let img_rect = self.lay.picture.translate(origin);
+        let row = self.lay.bar.translate(origin);
+        let pill = self.cfg.toast_style == ToastStyle::Pill;
 
-        let hovered = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| card.contains(p));
+        let painter = ui.painter().clone();
+        let look = theme::look("", 0);
+        let status = self.status(now);
+        let actions = self.actions();
+        let buttons = buttons_width(actions.len());
+        // the panel shows both the text and the buttons if they fit
+        let (pad, both) = if pill {
+            (15.0, false)
+        } else {
+            let room = row.width() - 13.0 - 6.0 - SPACE - buttons;
+            (13.0, Laid::new(&painter, &status, room).width() <= room)
+        };
+        let room = if both { row.width() - 13.0 - 6.0 - SPACE - buttons } else { row.width() - 2.0 * pad };
+        let words = Laid::new(&painter, &status, room);
+        let (said, offered) = (words.width() + 2.0 * pad, buttons + 10.0);
+        // what the pointer keeps open: the capsule at its widest and the gap over it
+        let base = if pill {
+            let w = said.max(offered).min(row.width());
+            let x = if self.lay.left { row.left() } else { row.right() - w };
+            Rect::from_min_max(pos2(x, img_rect.bottom()), pos2(x + w, row.bottom()))
+        } else {
+            row
+        };
+        self.shape(&[img_rect.translate(-origin), base.translate(-origin)]);
+
+        let hovered = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| img_rect.contains(p) || base.contains(p));
         let dt = (now - self.last_t).clamp(0.0, 0.1) as f32;
         self.last_t = now;
         if !hovered && !saving && !self.is_uploading() && self.closing.is_none() {
@@ -452,226 +637,160 @@ impl eframe::App for ToastApp {
         }
         let hover_t = ctx.animate_bool_with_time(egui::Id::unique("toast-hover"), hovered, 0.14);
 
-        let painter = ui.painter().clone();
-        // on glass only a dark tint, so the text stays readable
-        let look = theme::look("", 0);
-        let (fill, edge) = if theme::glass() { (PANEL().gamma_multiply(0.45), Color32::TRANSPARENT) } else { (PANEL(), LINE()) };
-        let edge = look.border_or(Stroke::new(1.0, edge));
-        let radius = look.radius.map_or(RADIUS, |r| r.round() as u8);
-        painter.rect_filled(card, radius, look.bg_or(fill).gamma_multiply(alpha));
-        painter.rect_stroke(card, radius, Stroke::new(edge.width, edge.color.gamma_multiply(alpha)), StrokeKind::Inside);
-        if let Some(text) = self.badge {
-            self.paint_badge(&painter, card, text, now, alpha);
-        }
-
-        // preview (drag = file, click = edit)
+        // the picture (drag = file, click = edit)
         let img_resp = ui.interact(img_rect, ui.scope_id().with("img"), Sense::click_and_drag());
-        let img_radius = CornerRadius::same(RADIUS - PAD as u8 + 2);
+        let radius = look.radius.map_or(if pill { 14 } else { 10 }, |r| r.round() as u8);
+        let img_radius = if pill { CornerRadius::same(radius) } else { CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 } };
         // the whole capture, fitted in (not a cropped part of it)
         let k = (img_rect.width() / self.thumb_size.x).min(img_rect.height() / self.thumb_size.y);
         let fit = Rect::from_center_size(img_rect.center(), self.thumb_size * k);
-        if fit.width() < img_rect.width() - 1.0 || fit.height() < img_rect.height() - 1.0 {
+        let bars = fit.width() < img_rect.width() - 1.5 || fit.height() < img_rect.height() - 1.5;
+        let (fit, fit_radius) = if bars { (fit, CornerRadius::ZERO) } else { (img_rect, img_radius) };
+        if bars {
             painter.rect_filled(img_rect, img_radius, Color32::from_rgba_unmultiplied(12, 12, 11, (255.0 * alpha) as u8));
         }
         let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        painter.add(egui::epaint::RectShape::filled(fit, img_radius, Color32::WHITE.gamma_multiply(alpha)).with_texture(self.tex.id(), full));
-        painter.rect_stroke(img_rect, img_radius, Stroke::new(1.0, Color32::from_white_alpha((14.0 * alpha) as u8)), StrokeKind::Inside);
-        if hover_t > 0.0 {
-            painter.rect_filled(img_rect, img_radius, Color32::from_black_alpha((120.0 * hover_t * alpha) as u8));
-        }
-        if self.video && hover_t < 1.0 {
-            let a = (1.0 - hover_t) * alpha;
-            ui::play_badge(&painter, img_rect.center(), 21.0, a);
+        painter.add(egui::epaint::RectShape::filled(fit, fit_radius, Color32::WHITE.gamma_multiply(alpha)).with_texture(self.tex.id(), full));
+        // a hairline, so a white picture doesn't melt into a white window
+        painter.rect_stroke(img_rect, img_radius, Stroke::new(1.0, Color32::from_black_alpha((52.0 * alpha) as u8)), StrokeKind::Inside);
+        if self.video {
+            ui::play_badge(&painter, img_rect.center(), 21.0f32.min(img_rect.height() * 0.3), alpha);
         }
         if img_resp.drag_started() {
             if let Some(path) = self.file_for_drag() {
                 let png = self.drag_png.clone();
-                let _ = drag::start_drag(
-                    frame,
-                    drag::DragItem::Files(vec![path]),
-                    drag::Image::Raw(png),
-                    |_, _| {},
-                    drag::Options::default(),
-                );
+                if !crate::output::drag_out(frame, path, png) {
+                    return;
+                }
             }
             self.close_now(&ctx, ToastResult::Closed);
             return;
         }
-        let mut clicked_button = false;
-        let mut over_button = false;
 
-        // actions: a row at the bottom of the preview, shown on hover
-        if hover_t > 0.01 {
-            let a = hover_t * alpha;
-            let size = 32.0;
-            let gap = 4.0;
-            let mut actions: Vec<(Icon, &str)> = if self.gif {
-                vec![(Icon::Copy, crate::i18n::t("копировать файл"))]
-            } else if self.video {
-                vec![(Icon::Edit, crate::i18n::t("обрезать и править")), (Icon::Copy, crate::i18n::t("копировать файл"))]
-            } else {
-                vec![(Icon::Edit, crate::i18n::t("править")), (Icon::Copy, crate::i18n::t("копировать"))]
-            };
-            if self.path.is_some() {
-                actions.push((Icon::Folder, crate::i18n::t("показать в папке")));
-            }
-            if !self.video {
-                actions.push((Icon::Pin, crate::i18n::t("закрепить поверх окон")));
-            }
-            if crate::upload::configured(&self.cfg) && self.upload.is_none() {
-                actions.push((Icon::Upload, crate::i18n::t("загрузить и скопировать ссылку")));
-            }
-            let total = actions.len() as f32 * size + (actions.len() as f32 - 1.0) * gap;
-            // a dark plate holding the buttons
-            let bar = Rect::from_center_size(
-                pos2(img_rect.center().x, img_rect.bottom() - 10.0 - size / 2.0 + (1.0 - hover_t) * 6.0),
-                vec2(total + 8.0, size + 8.0),
-            );
-            painter.rect_filled(bar, 11, Color32::from_rgba_unmultiplied(18, 18, 17, (235.0 * a) as u8));
-            painter.rect_stroke(bar, 11, Stroke::new(1.0, Color32::from_white_alpha((20.0 * a) as u8)), StrokeKind::Inside);
-            let mut x = bar.left() + 4.0;
-            for (icon, tip) in actions {
-                let r = Rect::from_min_size(pos2(x, bar.top() + 4.0), Vec2::splat(size));
+        // the plate under the words and the buttons
+        let accent = pill && status.mark == Mark::Star;
+        let panel = look.bg_or(PANEL());
+        let t = ui::ease_out_cubic(hover_t);
+        let plate = if pill {
+            let w = egui::lerp(said..=offered, t).min(row.width());
+            let x = if self.lay.left { row.left() } else { row.right() - w };
+            Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height()))
+        } else {
+            row
+        };
+        let plate_radius = if pill { CornerRadius::same((PILL_H / 2.0) as u8) } else { CornerRadius { nw: 0, ne: 0, sw: radius, se: radius } };
+        let fill = if accent { theme::lerp_color(ACCENT(), panel, t) } else { panel };
+        painter.rect_filled(plate, plate_radius, fill.gamma_multiply(alpha));
+        if let Some(f) = status.progress {
+            ui::paint_progress(&painter, plate, plate_radius, !pill, panel, f, alpha);
+        }
+        let edge = look.border_or(Stroke::NONE);
+        if edge.width > 0.0 {
+            painter.rect_stroke(plate, plate_radius, Stroke::new(edge.width, edge.color.gamma_multiply(alpha)), StrokeKind::Inside);
+        }
+
+        // the words give way to the buttons, or stand next to them
+        let words_a = if both { alpha } else { alpha * (1.0 - t) };
+        if words_a > 0.01 {
+            let (fg, dim) = if accent { (ON_ACCENT(), ON_ACCENT()) } else { (TEXT(), DIM()) };
+            words.paint(&painter.with_clip_rect(plate), plate.left() + pad, plate.center().y, now, fg.gamma_multiply(words_a), dim.gamma_multiply(words_a));
+        }
+        let mut clicked = None;
+        let mut tip = None;
+        let buttons_a = if both { alpha } else { alpha * t };
+        if buttons_a > 0.01 {
+            let mut x = if pill { plate.center().x - buttons / 2.0 } else { plate.right() - 6.0 - buttons };
+            for (icon, what) in actions {
+                let r = Rect::from_min_size(pos2(x, plate.center().y - BTN / 2.0), Vec2::splat(BTN));
                 let done = icon == Icon::Copy && self.copied_at.is_some_and(|t| now - t < FLASH);
-                let resp = overlay_button(ui, r, icon, tip, a, done);
-                over_button |= resp.hovered();
-                if resp.clicked() {
-                    clicked_button = true;
-                    self.pulse = Some((icon, r, now));
-                    match icon {
-                        Icon::Edit => self.close(&ctx, ToastResult::Edit),
-                        Icon::Copy => {
-                            let ok = match (&self.path, self.video) {
-                                (Some(p), true) => crate::output::copy_file(p),
-                                _ => crate::output::copy_image(&self.image),
-                            };
-                            if ok {
-                                self.copied_at = Some(now);
-                            }
-                            let msg = if ok { crate::i18n::t("скопировано") } else { crate::i18n::l("не скопировалось", "couldn't copy") };
-                            self.flash = Some((msg.to_string(), now));
-                        }
-                        Icon::Folder => {
-                            if let Some(p) = self.path.clone() {
-                                win::reveal_in_explorer(&p);
-                                self.close(&ctx, ToastResult::Closed);
-                            }
-                        }
-                        Icon::Upload => {
-                            if let Some(p) = self.file_for_drag() {
-                                self.upload = Some(crate::upload::start(&self.cfg, p, None));
-                                self.remaining = self.remaining.max(3.0);
-                                self.flash = Some((crate::i18n::l("загружаю…", "uploading…").to_string(), now));
-                            }
-                        }
-                        Icon::Pin => {
-                            let (cx, cy) = win::cursor_pos();
-                            crate::pin::spawn(&self.image, IRect::new(cx - 60, cy - 60, 0, 0));
-                            self.close(&ctx, ToastResult::Closed);
-                        }
-                        _ => {}
-                    }
+                let resp = action_button(ui, r, icon, what, buttons_a, if pill { 16 } else { 8 }, done);
+                if resp.hovered() {
+                    tip = Some(what.to_string());
                 }
-                x += size + gap;
-            }
-            if !self.cfg.toast_caption {
-                let close_r = Rect::from_min_size(img_rect.right_top() + vec2(-30.0, 8.0), Vec2::splat(22.0));
-                let resp = overlay_button(ui, close_r, Icon::Close, crate::i18n::t("закрыть"), a, false);
-                over_button |= resp.hovered();
                 if resp.clicked() {
-                    clicked_button = true;
-                    self.close(&ctx, ToastResult::Closed);
+                    clicked = Some(icon);
                 }
+                x += BTN + BTN_GAP;
             }
         }
+        // closing it: on the picture, out of the way until it's needed
+        let mut over_close = false;
+        if hover_t > 0.01 {
+            let r = Rect::from_min_size(img_rect.right_top() + vec2(-34.0, 8.0), Vec2::splat(26.0));
+            painter.rect_filled(r, 8, Color32::from_rgba_unmultiplied(18, 18, 17, (215.0 * hover_t * alpha) as u8));
+            let resp = action_button(ui, r, Icon::Close, crate::i18n::t("закрыть"), hover_t * alpha, 8, false);
+            over_close = resp.hovered();
+            if resp.clicked() {
+                clicked = Some(Icon::Close);
+            }
+        }
+
         // the picture opens the editor on a click: a hand, as on any link
-        // (not the four-way "move" arrows); the buttons keep their own
-        let img_resp = if over_button {
-            img_resp
-        } else {
-            img_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(crate::i18n::t("тяни как файл, клик открывает редактор"))
-        };
-        if img_resp.is_pointer_button_down_on() && !over_button {
+        // (not the four-way "move" arrows)
+        let img_resp = if over_close { img_resp } else { img_resp.on_hover_cursor(CursorIcon::PointingHand) };
+        if img_resp.is_pointer_button_down_on() && !over_close {
             painter.rect_filled(img_rect, img_radius, Color32::from_black_alpha((50.0 * alpha) as u8));
         }
-        if !clicked_button && !over_button && img_resp.clicked() {
+        if let Some(icon) = clicked {
+            self.act(&ctx, icon, now);
+        } else if img_resp.clicked() && !over_close {
             self.close(&ctx, ToastResult::Edit);
         }
         // a right click anywhere on the card dismisses it
-        if ctx.input(|i| i.pointer.secondary_clicked() && i.pointer.interact_pos().is_some_and(|p| card.contains(p))) {
+        if ctx.input(|i| i.pointer.secondary_clicked()) && hovered {
             self.close(&ctx, ToastResult::Closed);
         }
-        self.paint_feedback(&painter, img_rect, now, alpha);
 
-        // caption: what it is and where it stands, a close button
-        if self.cfg.toast_caption {
-            let top = img_rect.bottom();
-            let title_y = top + CAPTION_H / 2.0 - 8.0;
-            let sub_y = top + CAPTION_H / 2.0 + 9.0;
-            let left = card.left() + PAD + 4.0;
-            let title = if self.copied_at.is_some_and(|t| now - t < 1.5) { crate::i18n::t("скопировано снова") } else { &self.title };
-            painter.text(pos2(left, title_y), Align2::LEFT_CENTER, title, font_medium(13.0), TEXT().gamma_multiply(alpha));
-            let upload = self.upload.as_ref().map(|j| (j.fraction(), j.result()));
-            let sub = match upload.clone() {
-                Some((f, None)) => lf!("загрузка {:.0}%", "uploading {:.0}%", f * 100.0),
-                Some((_, Some(Ok(_)))) => crate::i18n::t("ссылка в буфере").to_string(),
-                Some((_, Some(Err(_)))) => crate::i18n::t("не загрузилось").to_string(),
-                None if saving => {
-                    let dots = ".".repeat(((now * 3.0) as usize % 3) + 1);
-                    lf!("сохраняется{dots}", "saving{dots}")
+        // over the picture: the answer to a click, what the button under the
+        // pointer does, why an upload failed, or (the first upload to
+        // post.blinker.cool) what the server keeps
+        if self.flash.is_some() {
+            self.paint_feedback(&painter, img_rect, now, alpha);
+        } else if let Some(tip) = tip {
+            paint_chip(&painter, img_rect, &tip, alpha);
+        } else if let Some(job) = &self.upload {
+            match job.result() {
+                Some(Err(e)) if hovered => paint_chip(&painter, img_rect, &e.to_string(), alpha),
+                Some(Ok(_)) => {
+                    if let Some(note) = &job.note {
+                        paint_chip(&painter, img_rect, note, alpha);
+                        if !self.note_shown {
+                            self.note_shown = true;
+                            self.remaining = self.remaining.max(7.0);
+                        }
+                    }
                 }
-                None => self.size_text.clone(),
-            };
-            // the first upload to post.blinker.cool: what it keeps, in place of the size
-            let note = self.upload.as_ref().filter(|_| matches!(upload, Some((_, Some(Ok(_)))))).and_then(|j| j.note.clone());
-            if note.is_some() && !self.note_shown {
-                self.note_shown = true;
-                self.remaining = self.remaining.max(7.0);
-            }
-            let failed = matches!(upload, Some((_, Some(Err(_)))));
-            let sc = if failed { DANGER() } else { FAINT_TEXT() };
-            let sr = match note {
-                Some(n) => {
-                    let w = card.right() - PAD - 34.0 - left;
-                    let g = painter.layout(n, font(11.0), ACCENT().gamma_multiply(alpha), w);
-                    let r = Rect::from_min_size(pos2(left, sub_y - 7.0), g.size());
-                    painter.galley(r.min, g, ACCENT());
-                    r
-                }
-                None => painter.text(pos2(left, sub_y), Align2::LEFT_CENTER, sub, mono(11.0), sc.gamma_multiply(alpha)),
-            };
-            if let Some((_, Some(Err(e)))) = upload.as_ref() {
-                ui.interact(sr, ui.scope_id().with("upload-err"), Sense::hover()).on_hover_text(e);
-            }
-            // progress of an upload as a thin bar under the text
-            let busy = match &upload {
-                Some((f, None)) => Some(*f),
-                _ => None,
-            };
-            if let Some(f) = busy {
-                let track = Rect::from_min_max(pos2(left, sub_y + 10.0), pos2(card.right() - PAD - 40.0, sub_y + 12.0));
-                painter.rect_filled(track, 1, LINE().gamma_multiply(alpha));
-                painter.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * f.clamp(0.0, 1.0), 2.0)), 1, ACCENT().gamma_multiply(alpha));
-            }
-            let close_r = Rect::from_center_size(pos2(card.right() - PAD - 14.0, top + CAPTION_H / 2.0), Vec2::splat(28.0));
-            let cresp = ui.interact(close_r, ui.scope_id().with("caption-close"), Sense::click());
-            if cresp.hovered() {
-                painter.rect_filled(close_r, 8, HOVER().gamma_multiply(alpha));
-            }
-            icons::paint(&painter, close_r, Icon::Close, 12.0, if cresp.hovered() { TEXT() } else { FAINT() }.gamma_multiply(alpha));
-            if cresp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(crate::i18n::t("закрыть")).clicked() {
-                self.close(&ctx, ToastResult::Closed);
+                _ => {}
             }
         }
 
-        // time left: a hairline along the bottom edge
-        let life = (self.remaining / self.cfg.toast_seconds.max(1.0)).clamp(0.0, 1.0);
-        let inset = RADIUS as f32;
-        let y = card.bottom() - 1.5;
-        let track = Rect::from_min_max(pos2(card.left() + inset, y - 0.75), pos2(card.right() - inset, y + 0.75));
-        let fill = Rect::from_min_max(track.min, pos2(track.left() + track.width() * life, track.bottom()));
-        painter.rect_filled(fill, 1, ACCENT().gamma_multiply(0.5 * alpha * (1.0 - hover_t * 0.7)));
-
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ToastSize;
+
+    /// Whatever the picture's shape, the picture and its row stay inside the
+    /// window, don't overlap, and the buttons fit.
+    #[test]
+    fn card_fits_any_picture() {
+        for style in [ToastStyle::Pill, ToastStyle::Panel] {
+            for size in [ToastSize::Small, ToastSize::Medium, ToastSize::Large] {
+                for corner in [Corner::TopLeft, Corner::BottomRight] {
+                    for (w, h) in [(1920, 1080), (1, 1), (4000, 8), (8, 4000), (300, 300)] {
+                        let cfg = Config { toast_style: style, toast_size: size, toast_corner: corner, ..Config::default() };
+                        let l = layout(&cfg, &RgbaImage::new(w, h));
+                        let window = Rect::from_min_size(pos2(0.0, 0.0), l.window);
+                        assert!(window.contains_rect(l.picture) && window.contains_rect(l.bar), "{style:?} {size:?} {w}x{h}");
+                        assert!(l.picture.bottom() <= l.bar.top());
+                        assert!(buttons_width(5) + 12.0 <= l.bar.width());
+                        assert!(l.window.y <= l.window.x + PILL_GAP + PANEL_H);
+                    }
+                }
+            }
+        }
     }
 }

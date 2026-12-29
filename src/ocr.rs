@@ -119,7 +119,7 @@ pub fn sort(lines: &mut [Line]) {
 
 /// Small text reads better larger: the image as the recognizer gets it, and
 /// how much bigger it is.
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn prepared(img: &RgbaImage, max_side: u32) -> (RgbaImage, f32) {
     let side = img.width().max(img.height()).max(1);
     let k = if side < 1500 { 2.0f32 } else { 1.0 }.min(max_side as f32 / side as f32);
@@ -136,8 +136,81 @@ pub fn recognize(img: &RgbaImage) -> Result<Vec<Line>, String> {
     crate::paddle::recognize(img)
 }
 
+/// The text in `img`, by the system's tesseract: its table of words, put
+/// together into lines.
+#[cfg(target_os = "linux")]
+pub fn recognize(img: &RgbaImage) -> Result<Vec<Line>, String> {
+    use std::process::{Command, Stdio};
+    let Some(exe) = win::tool("tesseract") else {
+        return Err(crate::i18n::l(
+            "нужен tesseract: поставь пакеты tesseract-ocr и tesseract-ocr-rus (в fedora и arch: tesseract и языки к нему)",
+            "tesseract is needed: install the package tesseract-ocr (fedora and arch: tesseract and its languages)",
+        )
+        .into());
+    };
+    // Russian and English, as far as they are installed
+    let known = Command::new(&exe).arg("--list-langs").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)).unwrap_or_default();
+    let langs: Vec<&str> = ["rus", "eng"].into_iter().filter(|l| known.lines().any(|k| k.trim() == *l)).collect();
+    let (scaled, k) = prepared(img, 6000);
+    let mut png = Vec::new();
+    image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), scaled.as_raw(), scaled.width(), scaled.height(), image::ExtendedColorType::Rgba8)
+        .map_err(|e| e.to_string())?;
+    let mut c = Command::new(exe);
+    c.args(["stdin", "stdout", "--psm", "11"]);
+    if !langs.is_empty() {
+        c.args(["-l", &langs.join("+")]);
+    }
+    let mut child = c.arg("tsv").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("tesseract: {e}"))?;
+    let mut stdin = child.stdin.take();
+    // it reads all of the picture before it writes a word
+    if let Some(mut i) = stdin.take() {
+        let _ = std::io::Write::write_all(&mut i, &png);
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(crate::i18n::l("tesseract не смог прочитать текст", "tesseract couldn't read the text").into());
+    }
+    let mut lines = from_tsv(&String::from_utf8_lossy(&out.stdout), k);
+    sort(&mut lines);
+    Ok(lines)
+}
+
+/// tesseract's table (level, page, block, paragraph, line, word, left, top,
+/// width, height, confidence, text) of a picture `k` times as big, as lines.
+#[cfg(target_os = "linux")]
+fn from_tsv(tsv: &str, k: f32) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::new();
+    let mut key = String::new();
+    for row in tsv.lines() {
+        let f: Vec<&str> = row.splitn(12, '\t').collect();
+        let num = |i: usize| f.get(i).and_then(|v| v.parse::<f32>().ok());
+        let (Some(5.0), Some(sure), Some(text)) = (num(0), num(10), f.get(11).map(|t| t.trim())) else { continue };
+        let (Some(x), Some(y), Some(w), Some(h)) = (num(6), num(7), num(8), num(9)) else { continue };
+        if text.is_empty() || sure < 30.0 {
+            continue;
+        }
+        let (x, y, w, h) = (x / k, y / k, w / k, h / k);
+        let line = f[1..5].join(".");
+        match out.last_mut().filter(|_| line == key) {
+            Some(l) => {
+                let (r, b) = ((l.x + l.w).max(x + w), (l.y + l.h).max(y + h));
+                (l.x, l.y) = (l.x.min(x), l.y.min(y));
+                (l.w, l.h) = (r - l.x, b - l.y);
+                l.text.push(' ');
+                l.text.push_str(text);
+            }
+            None => out.push(Line { text: text.to_string(), x, y, w, h }),
+        }
+        key = line;
+    }
+    for l in &mut out {
+        l.text = one_script(&l.text);
+    }
+    out
+}
+
 /// The recognizer still has to be downloaded: PaddleOCR's models on
-/// Windows (a Mac reads with Vision, part of the system).
+/// Windows (a Mac reads with Vision, part of the system, Linux with tesseract).
 pub fn needs_model() -> bool {
     cfg!(windows) && !crate::paddle::ready()
 }
@@ -626,6 +699,15 @@ mod tests {
         assert_eq!(fix("Скачай blinkеr для Windows и mасОS"), "Скачай blinker для Windows и macOS");
         assert_eq!(fix("от атак в стиле"), "от атак в стиле");
         assert_eq!(fix("кoды и тeкст"), "коды и текст");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn tesseract_table() {
+        let tsv = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n4\t1\t1\t1\t1\t0\t10\t20\t200\t30\t-1\t\n5\t1\t1\t1\t1\t1\t10\t20\t80\t30\t96.1\tПривет,\n5\t1\t1\t1\t1\t2\t100\t22\t110\t28\t91\tмир\n5\t1\t2\t1\t1\t1\t10\t80\t60\t30\t95\tok\n";
+        let l = super::from_tsv(tsv, 2.0);
+        assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Привет, мир", "ok"]);
+        assert_eq!((l[0].x, l[0].y, l[0].w, l[0].h), (5.0, 10.0, 100.0, 15.0));
     }
 
     /// `BLINKER_TEST_OCR` = a picture with text: its lines, printed.

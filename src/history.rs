@@ -643,7 +643,7 @@ impl HistoryApp {
         }
         if resp.drag_started() {
             let png = drag_picture(&it.path);
-            let _ = drag::start_drag(frame, drag::DragItem::Files(vec![it.path.clone()]), drag::Image::Raw(png), |_, _| {}, drag::Options::default());
+            crate::output::drag_out(frame, it.path.clone(), png);
             return;
         }
         let on_name = ui.rect_contains_pointer(name_r);
@@ -730,7 +730,7 @@ impl HistoryApp {
         if row(ui, Icon::Folder, l("показать в папке", "show in the folder")) {
             win::reveal_in_explorer(&it.path);
         }
-        if cfg!(windows) && row(ui, Icon::Trash, l("в корзину", "move to the bin")) {
+        if !cfg!(target_os = "macos") && row(ui, Icon::Trash, l("в корзину", "move to the bin")) {
             if win::trash(&it.path) {
                 self.items.retain(|i| i.path != it.path);
                 self.notice = Some(Notice::new(&ctx, l("в корзине: оттуда можно вернуть", "in the bin: it can be restored from there")));

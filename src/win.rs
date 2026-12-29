@@ -460,15 +460,24 @@ pub fn no_dwm_border(hwnd: HWND) {
     dwm_set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
 }
 
-/// No system shadow around the window: it would outline the whole window,
-/// transparent parts included. winit keeps a 1 px frame at the top of a
-/// borderless window to get that shadow; a window region without that row
-/// drops both (DWM draws no shadow for a window with a region).
-pub fn no_shadow(hwnd: HWND) {
+/// winit keeps a row of 1 px at the top of a borderless window out of its
+/// client area (to get the system's shadow).
+pub const TOP_ROW: i32 = 1;
+
+/// Only `parts` of the window (client pixels) are there: the rest neither
+/// shows nor catches the mouse. It also takes away the system's square
+/// shadow and the line on top (`TOP_ROW`), which would outline the whole
+/// window: DWM draws none for a window with a region.
+pub fn set_shape(hwnd: HWND, parts: &[IRect]) {
     unsafe {
-        let rgn = windows_sys::Win32::Graphics::Gdi::CreateRectRgn(0, 1, 32767, 32767);
+        let all = CreateRectRgn(0, 0, 0, 0);
+        for r in parts {
+            let one = CreateRectRgn(r.x, r.y + TOP_ROW, r.right(), r.bottom() + TOP_ROW);
+            CombineRgn(all, all, one, RGN_OR);
+            DeleteObject(one);
+        }
         // the window owns the region from here on
-        SetWindowRgn(hwnd, rgn, 1);
+        SetWindowRgn(hwnd, all, 1);
     }
 }
 

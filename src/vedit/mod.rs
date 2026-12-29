@@ -794,18 +794,7 @@ impl VideoApp {
             speech::Stage::Download => crate::i18n::l("скачиваю модель распознавания", "downloading the speech model"),
             speech::Stage::Listen => crate::i18n::l("распознаю речь", "recognizing speech"),
         };
-        let p = ui.painter().clone();
-        p.rect_filled(rect, 0, Color32::from_black_alpha(150));
-        let card = Rect::from_center_size(rect.center(), vec2(360.0, 104.0));
-        ui::paint_float(&p, card, 4, 1.0);
-        p.text(card.left_top() + vec2(16.0, 22.0), Align2::LEFT_CENTER, what, font_medium(13.5), TEXT());
-        p.text(card.right_top() + vec2(-16.0, 22.0), Align2::RIGHT_CENTER, format!("{:.0}%", f * 100.0), mono(12.0), DIM());
-        let bar = Rect::from_min_size(card.left_top() + vec2(16.0, 42.0), vec2(card.width() - 32.0, 4.0));
-        p.rect_filled(bar, 2, LINE());
-        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f, bar.height())), 2, ACCENT());
-        let btn = Rect::from_min_size(pos2(card.right() - 16.0 - 80.0, card.bottom() - 42.0), vec2(80.0, 30.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(btn));
-        if ui::button(&mut child, crate::i18n::t("отмена"), ui::Kind::Ghost).clicked() {
+        if progress_card(ui, rect, what, f) {
             job.cancel.store(true, Ordering::SeqCst);
         }
     }
@@ -1606,47 +1595,40 @@ impl VideoApp {
     }
 
     fn job_overlay(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let (what, f, cancel, engine): (String, f32, _, Option<String>) = match &self.job {
-            Some(job) => {
-                let w = match job.kind {
-                    ExportKind::Gif => crate::i18n::t("сохраняю gif"),
-                    ExportKind::Audio(_) => crate::i18n::l("сохраняю звук", "saving the sound"),
-                    ExportKind::Mp4 => crate::i18n::t("сохраняю видео"),
-                };
-                (w.to_string(), job.fraction(), job.cancel.clone(), None)
-            }
-            None => return,
+        let Some(job) = &self.job else { return };
+        let what = match job.kind {
+            ExportKind::Gif => crate::i18n::t("сохраняю gif"),
+            ExportKind::Audio(_) => crate::i18n::l("сохраняю звук", "saving the sound"),
+            ExportKind::Mp4 => crate::i18n::t("сохраняю видео"),
         };
-        let p = ui.painter().clone();
-        p.rect_filled(rect, 0, Color32::from_black_alpha(150));
-        let card = Rect::from_center_size(rect.center(), vec2(360.0, 104.0));
-        ui::paint_float(&p, card, 4, 1.0);
-        if let Some(e) = &engine {
-            p.text(card.left_bottom() + vec2(16.0, -27.0), Align2::LEFT_CENTER, e, mono(10.5), FAINT());
-        }
-        p.text(card.left_top() + vec2(16.0, 22.0), Align2::LEFT_CENTER, what, font_medium(13.5), TEXT());
-        p.text(card.right_top() + vec2(-16.0, 22.0), Align2::RIGHT_CENTER, format!("{:.0}%", f * 100.0), mono(12.0), DIM());
-        let bar = Rect::from_min_size(card.left_top() + vec2(16.0, 42.0), vec2(card.width() - 32.0, 4.0));
-        p.rect_filled(bar, 2, LINE());
-        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f, bar.height())), 2, ACCENT());
-        let btn = Rect::from_min_size(pos2(card.right() - 16.0 - 80.0, card.bottom() - 42.0), vec2(80.0, 30.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(btn));
-        if ui::button(&mut child, crate::i18n::t("отмена"), ui::Kind::Ghost).clicked() {
-            cancel.store(true, Ordering::SeqCst);
+        if progress_card(ui, rect, what, job.fraction()) {
+            job.cancel.store(true, Ordering::SeqCst);
         }
     }
 
     fn done_card(&mut self, ui: &mut egui::Ui, r: Rect) {
         let Some(done) = &self.done else { return };
-        let card = Rect::from_min_size(r.right_bottom() - vec2(16.0 + 380.0, 16.0 + 50.0), vec2(380.0, 50.0));
         let p = ui.painter().clone();
-        ui::paint_float(&p, card, 4, 1.0);
-        p.text(pos2(card.left() + 14.0, card.center().y), Align2::LEFT_CENTER, &done.text, font_medium(13.0), TEXT());
+        let upload = crate::upload::configured(&self.shared.config());
+        // "video saved · 12 mb"
+        let (what, size) = done.text.split_once(" · ").unwrap_or((&done.text, ""));
+        let what = p.layout_no_wrap(what.to_string(), font_medium(13.0), Color32::PLACEHOLDER);
+        let size = p.layout_no_wrap(size.to_string(), mono(11.5), Color32::PLACEHOLDER);
+        let buttons = if upload { 4.0 } else { 3.0 } * 32.0 - 2.0;
+        let (h, side) = if ui::panels() { (46.0, 14.0) } else { (40.0, 17.0) };
+        let w = side + what.size().x + 8.0 + size.size().x + 14.0 + buttons + 6.0;
+        let w = if ui::panels() { w.max(320.0) } else { w };
+        let card = Rect::from_min_size(r.right_bottom() - vec2(16.0 + w, 16.0 + h), vec2(w, h));
+        ui::paint_plate(&p, card, None, 1.0);
+        let x = card.left() + side;
+        let size_x = x + what.size().x + 8.0;
+        p.galley(pos2(x, card.center().y - what.size().y / 2.0), what, TEXT());
+        p.galley(pos2(size_x, card.center().y - size.size().y / 2.0 + 0.5), size, DIM());
         let path = done.path.clone();
         let mut close = false;
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(card.shrink2(vec2(8.0, 10.0)))
+                .max_rect(card.shrink2(vec2(6.0, 0.0)))
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         child.spacing_mut().item_spacing.x = 2.0;
@@ -1656,7 +1638,7 @@ impl VideoApp {
         if ui::icon_button(&mut child, Icon::Folder, crate::i18n::t("показать в папке"), 30.0, false, ui::Kind::Ghost).clicked() {
             win::reveal_in_explorer(&path);
         }
-        if crate::upload::configured(&self.shared.config())
+        if upload
             && ui::icon_button(&mut child, Icon::Upload, crate::i18n::t("загрузить и скопировать ссылку"), 30.0, false, ui::Kind::Ghost).clicked()
         {
             let markers = done.markers.clone();
@@ -1789,6 +1771,34 @@ impl eframe::App for VideoApp {
 }
 
 // ---------------------------------------------------------------------------
+
+/// Something long being done over the preview: what, how far, and a way to
+/// stop it. Returns true when that is clicked.
+fn progress_card(ui: &mut egui::Ui, rect: Rect, what: &str, f: f32) -> bool {
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 0, Color32::from_black_alpha(150));
+    let what = p.layout_no_wrap(what.to_string(), font_medium(13.0), Color32::PLACEHOLDER);
+    // as wide as "100%", so nothing jumps on the way there
+    let pct_w = p.layout_no_wrap("100%".to_string(), mono(12.0), Color32::PLACEHOLDER).size().x;
+    let (side, h) = if ui::panels() { (14.0, 46.0) } else { (17.0, 40.0) };
+    let w = side + what.size().x + 8.0 + pct_w + 8.0 + 30.0 + 6.0;
+    let card = Rect::from_center_size(rect.center(), vec2(if ui::panels() { w.max(300.0) } else { w }, h));
+    ui::paint_plate(&p, card, Some(f), 1.0);
+    let y = card.center().y;
+    let x = card.left() + side;
+    let pct_x = x + what.size().x + 8.0;
+    p.galley(pos2(x, y - what.size().y / 2.0), what, TEXT());
+    p.text(pos2(pct_x, y + 0.5), Align2::LEFT_CENTER, format!("{:.0}%", f * 100.0), mono(12.0), TEXT2());
+    let mut child = ui.new_child(
+        egui::UiBuilder::new().max_rect(card.shrink2(vec2(6.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    let cancel = crate::i18n::t("отмена");
+    if ui::panels() {
+        ui::button(&mut child, cancel, ui::Kind::Ghost).clicked()
+    } else {
+        ui::icon_button_sized(&mut child, Icon::Close, cancel, 30.0, 13.0, false, ui::Kind::Ghost).clicked()
+    }
+}
 
 fn fmt_time(t: i64, fraction: bool) -> String {
     let t = t.max(0);

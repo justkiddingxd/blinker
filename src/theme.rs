@@ -192,6 +192,7 @@ pub fn set_scope(scope: &'static str) {
 
 /// `f` drawn as `scope` (the tray menu: no egui window of its own), then
 /// back to the window that was open.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn with_scope<R>(scope: &'static str, f: impl FnOnce() -> R) -> R {
     let before = THEME.lock().unwrap().as_ref().map(|t| t.scope);
     set_scope(scope);

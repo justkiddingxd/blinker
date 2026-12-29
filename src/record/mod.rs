@@ -1,15 +1,19 @@
 //! Screen recording: Windows Graphics Capture → Media Foundation MP4 (macOS:
-//! ScreenCaptureKit → AVAssetWriter) with separate desktop-audio and
+//! ScreenCaptureKit → AVAssetWriter, Linux: X11 or PipeWire → ffmpeg) with separate desktop-audio and
 //! microphone tracks; pause, single-window recording, click / shortcut
 //! effects, and an always-on instant replay.
 
 #[cfg_attr(target_os = "macos", path = "../mac/record/audio.rs")]
+#[cfg_attr(target_os = "linux", path = "../linux/record/audio.rs")]
 pub mod audio;
 #[cfg_attr(target_os = "macos", path = "../mac/record/encoder.rs")]
+#[cfg_attr(target_os = "linux", path = "../linux/record/encoder.rs")]
 pub mod encoder;
 #[cfg_attr(target_os = "macos", path = "../mac/record/fx.rs")]
+#[cfg_attr(target_os = "linux", path = "../linux/record/fx.rs")]
 pub mod fx;
 #[cfg_attr(target_os = "macos", path = "../mac/record/hud.rs")]
+#[cfg_attr(target_os = "linux", path = "../linux/record/hud.rs")]
 pub mod hud;
 #[cfg(windows)]
 pub mod live;
@@ -20,6 +24,7 @@ pub mod replay;
 #[cfg(windows)]
 pub mod ring;
 #[cfg_attr(target_os = "macos", path = "../mac/record/video.rs")]
+#[cfg_attr(target_os = "linux", path = "../linux/record/video.rs")]
 pub mod video;
 
 use crate::config::{Config, log};
@@ -121,6 +126,7 @@ impl VideoOut {
     }
 
     /// What it is and its encoder's counts, for the log.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     fn counts(&self) -> String {
         match self {
             VideoOut::File(_) => "file".into(),

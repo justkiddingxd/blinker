@@ -468,7 +468,7 @@ fn from_ring(dst: &Path, vtype: &IMFMediaType, list: &[Arc<super::ring::Stored>]
 /// Glues `segs` (path, start on the replay clock) into `dst`, starting at the
 /// first keyframe at or after `from`; the sound comes from the PCM rings.
 /// Returns the duration.
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn remux(segs: &[(PathBuf, i64)], dst: &Path, from: i64, to: i64, rings: &PcmRings, tracks: usize) -> crate::media::Result<i64> {
     // The video is copied as is; the sound covers the same stretch.
     let (base, len) = super::encoder::scan_segments(segs, from, to)?;
@@ -642,6 +642,12 @@ mod tests {
 
     /// Buffers ~7 s of the primary monitor, saves the replay, checks it,
     /// deletes it. `BLINKER_TEST_RECORD` = scratch folder.
+    #[cfg(not(windows))]
+    fn handles() -> u32 {
+        0
+    }
+
+    #[cfg(windows)]
     fn handles() -> u32 {
         let mut n = 0u32;
         unsafe {

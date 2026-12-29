@@ -1214,7 +1214,7 @@ impl OverlayApp {
         // If Windows didn't give us focus, read Esc / Enter straight from the keyboard.
         let (mut esc, mut enter) = (false, false);
         if !input.viewport().focused.unwrap_or(true) {
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             use crate::win::vk::{VK_ESCAPE, VK_RETURN};
             #[cfg(windows)]
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};

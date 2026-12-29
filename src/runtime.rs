@@ -21,7 +21,7 @@ pub const WM_SUSPEND_HOTKEYS: u32 = WM_APP + 2;
 /// From the settings after an update was installed: quit and start again.
 pub const WM_RESTART: u32 = WM_APP + 3;
 /// To the tray thread: the instant replay started or stopped (icon color).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const WM_TRAY_STATE: u32 = WM_APP + 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -200,6 +200,7 @@ impl Shared {
         f(&mut c);
         // `load` applied the language from disk; the new value wins
         crate::i18n::apply(&c.lang);
+        crate::ui::set_panels(c.toast_style == config::ToastStyle::Panel);
         config::save(&c);
         *guard = (c, config::modified());
     }

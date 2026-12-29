@@ -513,6 +513,25 @@ fn send(method: &str, url: &str, headers: &[(&str, String)], body: &[u8], progre
 }
 
 /// Sends `body` with `headers`: (status, response text).
+#[cfg(target_os = "linux")]
+fn send(method: &str, url: &str, headers: &[(&str, String)], body: &[u8], progress: &AtomicU32) -> Result<(u32, String), String> {
+    let (status, text, err) = crate::win::http_request(method, url, headers, body, progress);
+    match err {
+        None => Ok((status, text)),
+        // curl's exit codes
+        Some(code) => Err(match code {
+            6 => crate::i18n::t("сервер не найден").to_string(),
+            7 | 52 | 56 => crate::i18n::t("нет соединения с сервером").to_string(),
+            28 => crate::i18n::t("сервер не ответил вовремя").to_string(),
+            35 | 51 | 58 | 60 | 77 => crate::i18n::t("проблема с сертификатом https").to_string(),
+            1 | 3 => crate::i18n::t("неверный адрес сервера (нужно https://…)").to_string(),
+            _ if text.is_empty() => lf!("отправка: ошибка {code}", "sending: error {code}"),
+            _ => text,
+        }),
+    }
+}
+
+/// Sends `body` with `headers`: (status, response text).
 #[cfg(windows)]
 fn send(method: &str, url: &str, extra_headers: &[(&str, String)], body: &[u8], progress: &AtomicU32) -> Result<(u32, String), String> {
     unsafe {

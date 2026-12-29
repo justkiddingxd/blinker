@@ -28,7 +28,7 @@ pub fn apply(lang: &str) {
 /// Russian unless nothing on the system points to a Russian speaker: the UI
 /// language, the regional format or any installed keyboard layout being
 /// Russian, Ukrainian, Belarusian or Kazakh.
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 pub fn system_is_russian() -> bool {
     crate::win::system_is_russian()
 }

@@ -479,8 +479,10 @@ pub fn no_dwm_border(hwnd: HWND) {
     unsafe { ffi::bk_window_plain(hwnd, 0) };
 }
 
-/// Windows only: AppKit draws no shadow around a clear borderless window.
-pub fn no_shadow(_hwnd: HWND) {}
+/// Windows only (see `src/win.rs`): the whole window is the client area here,
+/// and AppKit draws no shadow around a clear borderless one.
+pub const TOP_ROW: i32 = 0;
+pub fn set_shape(_hwnd: HWND, _parts: &[IRect]) {}
 
 pub fn make_overlay(hwnd: HWND) {
     unsafe { ffi::bk_window_make_overlay(hwnd) };

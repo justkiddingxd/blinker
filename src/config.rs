@@ -281,6 +281,15 @@ impl PillPlace {
     }
 }
 
+/// How the card after a capture looks: the picture and a capsule under it, or
+/// the picture on a panel with the actions always in sight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToastStyle {
+    Pill,
+    Panel,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ToastSize {
@@ -403,6 +412,7 @@ pub struct Config {
     pub toast_corner: Corner,
     pub toast_seconds: f32,
     pub toast_size: ToastSize,
+    pub toast_style: ToastStyle,
     pub toast_caption: bool,
     pub sound_enabled: bool,
     pub sound_kind: SoundKind,
@@ -530,6 +540,7 @@ impl Default for Config {
             toast_corner: Corner::BottomRight,
             toast_seconds: 4.0,
             toast_size: ToastSize::Medium,
+            toast_style: ToastStyle::Pill,
             toast_caption: true,
             sound_enabled: false,
             sound_kind: SoundKind::Shutter,
@@ -895,6 +906,7 @@ pub fn load() -> Config {
         save(&cfg);
     }
     crate::i18n::apply(&cfg.lang);
+    crate::ui::set_panels(cfg.toast_style == ToastStyle::Panel);
     cfg
 }
 

@@ -1,0 +1,49 @@
+# Builds blinker for Linux, runs its tests, then runs the program itself on a
+# virtual screen (scripts/linux-smoke.sh). Releases nothing: the pictures of
+# the screen, the log and the binary are the run's artifacts.
+name: linux
+
+on:
+  push:
+    branches: [linux]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  x11:
+    # the oldest runner there is: the binary works on newer systems
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libclang-dev cmake pkg-config \
+            xvfb xauth openbox picom xterm xdotool xclip x11-xserver-utils dbus dbus-x11 \
+            libgl1-mesa-dri libglx-mesa0 libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
+            pulseaudio pulseaudio-utils ffmpeg tesseract-ocr tesseract-ocr-rus fonts-dejavu-core
+      - name: Build
+        run: cargo build --locked
+      - name: Tests
+        run: xvfb-run -a cargo test --locked
+      - name: The program on a virtual screen
+        if: success() || failure()
+        run: timeout 420 bash scripts/linux-smoke.sh target/debug/blinker smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: smoke
+          retention-days: 7

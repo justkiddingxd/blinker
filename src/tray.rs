@@ -51,6 +51,7 @@ impl TrayItem {
 
     /// Every item, the recording ones too: an item's menu id is its place
     /// here plus one.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     const EVERY: [TrayItem; 16] = [
         TrayItem::Region,
         TrayItem::Screen,
@@ -70,10 +71,12 @@ impl TrayItem {
         TrayItem::Pause,
     ];
 
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn id(self) -> u32 {
         Self::EVERY.iter().position(|i| *i == self).unwrap_or(0) as u32 + 1
     }
 
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn from_id(id: u32) -> Option<TrayItem> {
         Self::EVERY.get((id as usize).checked_sub(1)?).copied()
     }
@@ -282,6 +285,7 @@ impl TrayMenu {
 
 /// A row of the menu as it opens now.
 pub enum Row {
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Heading(String),
     Tiles(Vec<TrayItem>),
     Item(TrayItem),

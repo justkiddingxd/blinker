@@ -95,9 +95,35 @@ pub fn write(img: &RgbaImage, path: &Path, format: ImageFormat, jpeg_quality: u8
     Ok(())
 }
 
+/// The clipboard, for one thing to put there.
+#[cfg(not(target_os = "linux"))]
+fn clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<R, arboard::Error>) -> Result<R, arboard::Error> {
+    arboard::Clipboard::new().and_then(|mut c| f(&mut c))
+}
+#[cfg(target_os = "linux")]
+use crate::win::clipboard;
+
+/// Starts dragging the file out of `frame`'s window, `png` under the
+/// pointer; false where that isn't there (Linux).
+#[cfg(not(target_os = "linux"))]
+pub fn drag_out(frame: &eframe::Frame, path: PathBuf, png: Vec<u8>) -> bool {
+    drag::start_drag(frame, drag::DragItem::Files(vec![path]), drag::Image::Raw(png), |_, _| {}, drag::Options::default()).is_ok()
+}
+#[cfg(target_os = "linux")]
+pub fn drag_out(_frame: &eframe::Frame, _path: PathBuf, _png: Vec<u8>) -> bool {
+    false
+}
+
 /// Puts a file on the clipboard (paste into Explorer, Telegram, Discord...).
 pub fn copy_file(path: &Path) -> bool {
-    match arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&[path])) {
+    #[cfg(target_os = "linux")]
+    if crate::win::copy_in_tray("file", |to| {
+        use std::os::unix::ffi::OsStrExt;
+        std::fs::write(to, path.as_os_str().as_bytes()).is_ok()
+    }) {
+        return true;
+    }
+    match clipboard(|c| c.set().file_list(&[path])) {
         Ok(()) => true,
         Err(e) => {
             log::error(format!("clipboard: {e}"));
@@ -107,12 +133,16 @@ pub fn copy_file(path: &Path) -> bool {
 }
 
 pub fn copy_image(img: &RgbaImage) -> bool {
+    #[cfg(target_os = "linux")]
+    if crate::win::copy_in_tray("image", |to| img.save_with_format(to, image::ImageFormat::Png).is_ok()) {
+        return true;
+    }
     let data = arboard::ImageData {
         width: img.width() as usize,
         height: img.height() as usize,
         bytes: std::borrow::Cow::Borrowed(img.as_raw()),
     };
-    match arboard::Clipboard::new().and_then(|mut c| c.set_image(data)) {
+    match clipboard(|c| c.set_image(data)) {
         Ok(()) => true,
         Err(e) => {
             log::error(format!("clipboard: {e}"));
@@ -122,9 +152,11 @@ pub fn copy_image(img: &RgbaImage) -> bool {
 }
 
 pub fn copy_text(text: &str) {
-    if let Ok(mut c) = arboard::Clipboard::new() {
-        let _ = c.set_text(text.to_owned());
+    #[cfg(target_os = "linux")]
+    if crate::win::copy_in_tray("text", |to| std::fs::write(to, text).is_ok()) {
+        return;
     }
+    let _ = clipboard(|c| c.set_text(text.to_owned()));
 }
 
 pub fn load(path: &Path) -> Option<RgbaImage> {

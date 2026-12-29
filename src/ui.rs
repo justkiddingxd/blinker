@@ -7,6 +7,7 @@ use eframe::egui::{
     self, Color32, CursorIcon, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle,
     TextureOptions, Ui, Vec2, pos2, vec2,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -107,6 +108,66 @@ pub fn paint_float(p: &egui::Painter, rect: Rect, flat_radius: u8, alpha: f32) {
         p.rect_filled(rect, flat_radius, PANEL().gamma_multiply(alpha));
         p.rect_stroke(rect, flat_radius, Stroke::new(1.0, LINE().gamma_multiply(alpha)), StrokeKind::Inside);
     }
+}
+
+/// Notifications as panels, not capsules (`config::ToastStyle`).
+static PANELS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_panels(on: bool) {
+    PANELS.store(on, Ordering::Relaxed);
+}
+
+pub fn panels() -> bool {
+    PANELS.load(Ordering::Relaxed)
+}
+
+/// The plate of a notification inside a window: a capsule, or a panel with
+/// slightly rounded corners. `progress` (0..1) fills the capsule from the
+/// left, and runs along the panel's top.
+pub fn paint_plate(p: &egui::Painter, rect: Rect, progress: Option<f32>, alpha: f32) {
+    let look = theme::look("popup", 0);
+    let radius = look.radius.map_or(if panels() { 10 } else { (rect.height() / 2.0) as u8 }, |r| r.round() as u8);
+    let fill = look.bg_or(float_fill());
+    p.rect_filled(rect, radius, fill.gamma_multiply(alpha));
+    if let Some(f) = progress {
+        paint_progress(p, rect, radius.into(), panels(), fill, f, alpha);
+    }
+    let edge = look.border_or(if theme::glass() { Stroke::new(1.0, Color32::from_white_alpha(30)) } else { Stroke::NONE });
+    if edge.width > 0.0 {
+        p.rect_stroke(rect, radius, Stroke::new(edge.width, edge.color.gamma_multiply(alpha)), StrokeKind::Inside);
+    }
+}
+
+/// How far something got, on a plate filled with `fill`.
+pub fn paint_progress(p: &egui::Painter, rect: Rect, radius: egui::CornerRadius, line: bool, fill: Color32, f: f32, alpha: f32) {
+    let f = f.clamp(0.0, 1.0);
+    if line {
+        // clipped out of the plate itself, so it follows its round corners
+        let top = Rect::from_min_size(rect.min, vec2(rect.width(), 3.0));
+        p.with_clip_rect(top).rect_filled(rect, radius, LINE_HI().gamma_multiply(alpha));
+        let done = Rect::from_min_size(top.min, vec2(top.width() * f, 3.0));
+        p.with_clip_rect(done).rect_filled(rect, radius, ACCENT().gamma_multiply(alpha));
+    } else {
+        let done = Rect::from_min_size(rect.min, vec2(rect.width() * f, rect.height()));
+        p.with_clip_rect(done).rect_filled(rect, radius, theme::lerp_color(fill, TEXT(), 0.2).gamma_multiply(alpha));
+    }
+}
+
+/// A button that floats on its own: a capsule `height` points tall.
+pub fn capsule_button(ui: &mut Ui, label: &str, kind: Kind, height: f32) -> Response {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font_medium(13.5), Color32::PLACEHOLDER);
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 36.0, height), Sense::click());
+    let h = hover_t(ui, &resp);
+    let (path, plain, hover) = match kind {
+        Kind::Accent => ("button.accent", (ACCENT(), ON_ACCENT()), (ACCENT_HI(), ON_ACCENT())),
+        Kind::Ghost => ("button.ghost", (float_fill(), TEXT()), (HOVER(), TEXT())),
+    };
+    let look = themed(path, states_of(ui, &resp, false), h, plain, hover);
+    let radius = look.radius.map_or((height / 2.0) as u8, |r| r.round() as u8);
+    ui.painter().rect_filled(rect, radius, look.fill);
+    ui.painter().rect_stroke(rect, radius, look.border, StrokeKind::Inside);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, look.fg);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// Corner radius of a control `height` points tall.
@@ -564,26 +625,10 @@ impl Notice {
         let a = (((LIFE - age) / 0.2).clamp(0.0, 1.0) as f32).min(((age / 0.12) as f32).clamp(0.0, 1.0));
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("notice")));
         let galley = painter.layout_no_wrap(self.text.clone(), font_medium(13.0), Color32::PLACEHOLDER);
-        let w = (galley.size().x + 28.0).max(240.0);
+        let w = galley.size().x + 32.0;
         let rect = Rect::from_min_size(anchor.right_bottom() - vec2(w + 16.0, 16.0 + 38.0), vec2(w, 38.0));
-        paint_float(&painter, rect, 3, a);
-        painter.galley(
-            pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0 - 1.0),
-            galley,
-            TEXT().gamma_multiply(a),
-        );
-        let life_left = (1.0 - age / LIFE) as f32;
-        // inside the round corners of the glass card
-        let (inset, lift) = if theme::glass() { (14.0, 4.0) } else { (1.0, 1.0) };
-        let bar = Rect::from_min_max(
-            pos2(rect.left() + inset, rect.bottom() - lift - 2.0),
-            pos2(rect.right() - inset, rect.bottom() - lift),
-        );
-        painter.rect_filled(
-            Rect::from_min_max(bar.min, pos2(bar.left() + bar.width() * life_left, bar.bottom())),
-            if theme::glass() { 1 } else { 0 },
-            ACCENT().gamma_multiply(0.8 * a),
-        );
+        paint_plate(&painter, rect, None, a);
+        painter.galley(rect.center() - galley.size() / 2.0, galley, TEXT().gamma_multiply(a));
         ctx.request_repaint();
         true
     }

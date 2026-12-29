@@ -70,6 +70,8 @@ fn remember(tag: &str) {
 const ASSET: &str = "Blinker-macos.zip";
 #[cfg(windows)]
 const ASSET: &str = "blinker.exe";
+#[cfg(target_os = "linux")]
+const ASSET: &str = "blinker-linux-x86_64.tar.gz";
 
 struct Release {
     tag: String,
@@ -303,7 +305,7 @@ pub fn auto(shared: std::sync::Arc<crate::runtime::Shared>) {
 /// `curl` ships with macOS and Windows 10+: follows GitHub's redirects, uses
 /// the system's TLS and proxy. Progress comes from the file's size.
 pub(crate) fn download(url: &str, dst: &Path, size: u64, progress: impl Fn(u64)) -> Result<(), String> {
-    let mut cmd = std::process::Command::new(if cfg!(windows) { "curl.exe" } else { "/usr/bin/curl" });
+    let mut cmd = std::process::Command::new(if cfg!(windows) { "curl.exe" } else if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" });
     cmd.args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o"]).arg(dst).arg(url);
     cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
     #[cfg(windows)]
@@ -342,7 +344,7 @@ fn bundle() -> Option<PathBuf> {
     (app.extension().is_some_and(|e| e == "app")).then_some(app)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn download_path() -> Result<PathBuf, String> {
     let dir = crate::config::cache_dir().join("update");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -356,7 +358,7 @@ fn download_path() -> Result<PathBuf, String> {
     Ok(exe.with_extension("exe.new"))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn sh(cmd: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
     let out = std::process::Command::new(cmd).args(args).output().map_err(|e| format!("{cmd}: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -441,6 +443,32 @@ fn put_in_place(new: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The program out of the archive, checked to run, then in place of the one
+/// running (which goes on from its old file).
+#[cfg(target_os = "linux")]
+fn put_in_place(archive: &Path) -> Result<(), String> {
+    let exe = crate::win::exe();
+    let dir = archive.parent().ok_or("no folder")?.join("new");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    sh("tar", &["-xzf".as_ref(), archive.as_os_str(), "-C".as_ref(), dir.as_os_str(), "--strip-components=1".as_ref()])?;
+    let new = dir.join("blinker");
+    if !new.is_file() {
+        return Err(crate::i18n::l("в архиве нет blinker", "blinker is not in the archive").into());
+    }
+    // next to the old one first: the swap itself is a rename, all or nothing
+    let beside = exe.with_extension("new");
+    let e = |e: std::io::Error| lf!("не заменить {}: {e}", "can't replace {}: {e}", exe.display());
+    std::fs::copy(&new, &beside).map_err(e)?;
+    std::fs::rename(&beside, &exe).map_err(|x| {
+        let _ = std::fs::remove_file(&beside);
+        e(x)
+    })?;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(archive);
+    Ok(())
+}
+
 /// Leftovers of an update: the old copy of the app.
 pub fn clean_up() {
     #[cfg(target_os = "macos")]
@@ -480,7 +508,11 @@ pub fn relaunch(quiet: bool) {
         let _ = std::process::Command::new("/usr/bin/open").arg("-n").args(quiet.then_some("-g")).arg(&app).arg("--args").args(args).spawn();
         return;
     }
-    if let Ok(exe) = std::env::current_exe() {
+    #[cfg(target_os = "linux")]
+    let exe = Ok::<_, std::io::Error>(crate::win::exe());
+    #[cfg(not(target_os = "linux"))]
+    let exe = std::env::current_exe();
+    if let Ok(exe) = exe {
         let _ = std::process::Command::new(exe).args(args).spawn();
     }
 }

@@ -228,7 +228,7 @@ fn action_of(job: &str) -> Option<HotkeyAction> {
 pub fn hotkey_of(keys: &str, win: bool) -> Option<String> {
     #[cfg(windows)]
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
-    #[cfg(target_os = "macos")]
+    #[cfg(not(windows))]
     use crate::win::vk::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
     let mut mods = if win { MOD_WIN } else { 0 };
     let mut vk = None;

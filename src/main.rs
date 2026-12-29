@@ -7,6 +7,7 @@ mod brand;
 mod ocr;
 mod paddle;
 #[cfg_attr(target_os = "macos", path = "mac/capture.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/capture.rs")]
 mod capture;
 mod chrome;
 mod config;
@@ -19,6 +20,7 @@ mod history;
 mod home;
 mod hotkey;
 #[cfg_attr(target_os = "macos", path = "mac/media.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/media.rs")]
 mod media;
 mod record;
 mod icons;
@@ -27,6 +29,7 @@ mod overlay;
 mod pin;
 mod runtime;
 #[cfg_attr(target_os = "macos", path = "mac/shell.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/shell.rs")]
 mod shell;
 mod sharex;
 mod sk;
@@ -43,8 +46,10 @@ mod update;
 mod upload;
 mod vedit;
 /// Platform layer: Win32 on Windows; on macOS the same API over AppKit,
-/// CoreGraphics and ScreenCaptureKit (`src/mac`).
+/// CoreGraphics and ScreenCaptureKit (`src/mac`), on Linux over X11 and the
+/// desktop portal (`src/linux`).
 #[cfg_attr(target_os = "macos", path = "mac/mod.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
 mod win;
 
 use editor::EditorState;
@@ -221,6 +226,13 @@ fn main() {
 // Child processes
 
 fn spawn_self(args: &[&std::ffi::OsStr]) {
+    // the file as it was at the start (an update moves it away), and the
+    // child is waited for: it would stay a zombie
+    #[cfg(target_os = "linux")]
+    if let Ok(mut c) = std::process::Command::new(win::exe()).args(args).spawn() {
+        std::thread::spawn(move || c.wait());
+    }
+    #[cfg(not(target_os = "linux"))]
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe).args(args).spawn();
     }

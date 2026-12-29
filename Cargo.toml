@@ -13,11 +13,10 @@ color_quant = "1.1.0"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 dirs = "7.0.0"
 gif = "0.14.2"
-drag = "2.1.1"
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 raw-window-handle = "0.6.2"
-rfd = "0.17.2"
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "wav", "mp3", "vorbis", "flac"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.145"
@@ -99,8 +98,12 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Security",
 ] }
 
+# dragging a file out of the card and the history (on Linux it would need GTK)
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+drag = "2.1.1"
+
 [build-dependencies]
-# compiles the Objective-C layer of the macOS build (unused on Windows)
+# compiles the Objective-C layer of the macOS build (unused elsewhere)
 cc = "1.2.30"
 # the icon and version info of blinker.exe
 embed-resource = "3.0.12"
@@ -112,6 +115,17 @@ eframe = { version = "0.37.0", default-features = false, features = ["wgpu"] }
 winit = { version = "0.30.13", default-features = false }
 # MP3 when a clip is saved as sound only (Windows has an MP3 encoder built in)
 mp3lame-encoder = "0.2.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# windows go through X11 (XWayland on Wayland): only there can a program place
+# its own windows, which the capture and the card need
+eframe = { version = "0.37.0", default-features = false, features = ["x11"] }
+x11rb = { version = "0.13.2", features = ["composite", "randr", "resource_manager", "shape", "shm", "xfixes"] }
+# the tray icon (StatusNotifierItem)
+ksni = { version = "0.4.0", default-features = false, features = ["blocking", "zruntime"] }
+# the desktop portal: screenshots on Wayland
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+libc = "0.2"
 
 # Image codecs are painfully slow unoptimized; keep deps fast even in debug.
 [profile.dev.package."*"]

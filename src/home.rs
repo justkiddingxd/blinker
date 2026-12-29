@@ -1,7 +1,7 @@
 //! Main window = settings. Custom chrome, sections on the left.
 
 use crate::chrome;
-use crate::config::{self, Config, Corner, HotkeyAction, ImageFormat, SoundKind, ToastSize, TrayAction};
+use crate::config::{self, Config, Corner, HotkeyAction, ImageFormat, SoundKind, ToastSize, ToastStyle, TrayAction};
 use crate::hotkey;
 use crate::i18n::{l, t};
 use crate::icons::{self, Icon};
@@ -9,7 +9,7 @@ use crate::runtime::{self, HomeTab, Shared};
 use crate::theme::{self, *};
 use crate::ui::{self, Notice};
 use crate::win;
-use eframe::egui::{self, CursorIcon, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, CursorIcon, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -1348,6 +1348,18 @@ impl HomeApp {
             if !self.cfg.show_toast {
                 return;
             }
+            let desc = match self.cfg.toast_style {
+                ToastStyle::Pill => l("снимок отдельно, кнопки в капсуле при наведении", "the picture on its own, the buttons in a capsule on hover"),
+                ToastStyle::Panel => l("снимок на панели, кнопки всегда на виду", "the picture on a panel, the buttons always in sight"),
+            };
+            ui::setting_row(ui, l("вид уведомлений", "notification style"), desc, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (s, label) in [(ToastStyle::Panel, l("панель", "panel")), (ToastStyle::Pill, l("капсула", "capsule"))] {
+                    if ui::filter(ui, label, self.cfg.toast_style == s).clicked() {
+                        self.cfg.toast_style = s;
+                    }
+                }
+            });
             ui::setting_row(ui, t("где появляться"), corner_name(self.cfg.toast_corner), |ui| {
                 corner_picker(ui, &mut self.cfg.toast_corner);
             });
@@ -1360,7 +1372,7 @@ impl HomeApp {
                     }
                 }
             });
-            ui::setting_row(ui, t("подпись под превью"), t("формат и размер файла"), |ui| {
+            ui::setting_row(ui, l("размер файла", "file size"), l("рядом со «скопировано»", "next to “copied”"), |ui| {
                 ui::toggle(ui, &mut self.cfg.toast_caption);
             });
             ui::setting_row(ui, t("длительность"), l("при наведении не пропадает", "stays while hovered"), |ui| {
@@ -1793,6 +1805,16 @@ impl HomeApp {
             self.ocr_group(ui);
         } else {
             ui::group(ui, l("распознавание текста", "text recognition"), |ui| {
+                #[cfg(target_os = "linux")]
+                {
+                    let sub = if win::tool("tesseract").is_some() {
+                        l("установлен в системе, языки — его пакетами", "installed in the system, languages come as its packages")
+                    } else {
+                        l("поставь пакеты tesseract-ocr и tesseract-ocr-rus", "install the package tesseract-ocr")
+                    };
+                    ui::setting_row(ui, l("распознаёт tesseract", "tesseract reads it"), sub, |_| {});
+                }
+                #[cfg(not(target_os = "linux"))]
                 ui::setting_row(ui, l("распознаёт macos", "macos reads it"), l("vision встроен в систему: ставить ничего не нужно", "vision is part of the system: nothing to install"), |_| {});
             });
         }
@@ -1827,10 +1849,13 @@ impl HomeApp {
         ui::group(ui, l("клики по значку", "clicks on the icon"), |ui| {
             // a Mac menu bar icon has no double click: the first click opens its menu
             let mut rows = vec![(l("левый клик", "left click"), "tray-left", &mut self.cfg.tray_click)];
-            if !cfg!(target_os = "macos") {
+            if cfg!(windows) {
                 rows.push((l("двойной клик", "double click"), "tray-double", &mut self.cfg.tray_double_click));
             }
-            rows.push((l("правый клик", "right click"), "tray-right", &mut self.cfg.tray_right_click));
+            // on Linux the right click is the desktop's: it opens the menu
+            if !cfg!(target_os = "linux") {
+                rows.push((l("правый клик", "right click"), "tray-right", &mut self.cfg.tray_right_click));
+            }
             for (title, id, value) in rows {
                 ui::setting_row(ui, title, "", |ui| {
                     egui::ComboBox::from_id_salt(id)
@@ -2016,7 +2041,7 @@ impl HomeApp {
             // the language names stay in their own language
             ui::setting_row(ui, "язык · language", "", |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                let system = if cfg!(target_os = "macos") { l("как в системе", "system") } else { l("как в windows", "system") };
+                let system = if !cfg!(windows) { l("как в системе", "system") } else { l("как в windows", "system") };
                 for (code, label) in [("en", "english"), ("ru", "русский"), ("", system)] {
                     if ui::filter(ui, label, self.cfg.lang == code).clicked() {
                         self.cfg.lang = code.to_string();
@@ -2024,7 +2049,7 @@ impl HomeApp {
                     }
                 }
             });
-            let title = if cfg!(target_os = "macos") { t("открывать при входе в систему") } else { t("запуск вместе с windows") };
+            let title = if !cfg!(windows) { t("открывать при входе в систему") } else { t("запуск вместе с windows") };
             ui::setting_row(ui, title, "", |ui| {
                 ui::toggle(ui, &mut self.cfg.autostart);
             });
@@ -2119,6 +2144,8 @@ impl HomeApp {
             (l("история версий", "release notes"), self.all_notes.get_or_insert_with(changelog).clone())
         };
         let mut close = notes.is_empty();
+        // "all versions": the whole history instead of this version's news
+        let mut all = false;
         if !close {
             let screen = ctx.content_rect();
             egui::Area::new(egui::Id::unique("whats-new-shade")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -2129,69 +2156,22 @@ impl HomeApp {
                     close = true;
                 }
             });
-            let w = 500f32.min(screen.width() - 60.0);
-            let h = 440f32.min(screen.height() - 60.0);
-            let card = Rect::from_center_size(screen.center(), vec2(w, h));
-            egui::Area::new(egui::Id::unique("whats-new")).order(egui::Order::Tooltip).fixed_pos(card.min).show(ctx, |ui| {
-                let frame = if theme::glass() { ui::float_frame(14) } else { egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0, LINE_HI())).corner_radius(14) };
-                frame
-                    .inner_margin(egui::Margin { left: 24, right: 24, top: 22, bottom: 18 })
-                    .show(ui, |ui| {
-                        ui.set_width(w - 48.0);
-                        ui.set_height(h - 40.0);
-                        ui.horizontal(|ui| {
-                            brand_mark(ui, 36.0);
-                            ui.add_space(4.0);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                ui.label(egui::RichText::new(title).font(font_semibold(19.0)).color(TEXT()));
-                                ui.label(egui::RichText::new(format!("blinker {version}")).font(mono(11.5)).color(FAINT()));
-                            });
-                        });
-                        ui.add_space(12.0);
-                        let button_h = 34.0 + 14.0;
-                        egui::ScrollArea::vertical().max_height(ui.available_height() - button_h).auto_shrink([false, true]).show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 6.0;
-                            for (i, note) in notes.iter().enumerate() {
-                                match note {
-                                    Note::Version(v) => {
-                                        if i > 0 {
-                                            ui.add_space(14.0);
-                                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                                            ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, ui::hairline()));
-                                            ui.add_space(6.0);
-                                        }
-                                        ui.label(egui::RichText::new(v).font(mono(12.5)).color(ACCENT()));
-                                    }
-                                    Note::Heading(text) => {
-                                        ui.add_space(8.0);
-                                        ui.label(egui::RichText::new(text).font(font_medium(13.5)).color(TEXT()));
-                                    }
-                                    Note::Item(text) => {
-                                        ui.horizontal_top(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 8.0;
-                                            let (dot, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
-                                            ui.painter().circle_filled(pos2(dot.center().x, dot.top() + 9.0), 2.0, FAINT());
-                                            ui.add(egui::Label::new(egui::RichText::new(text).font(font(13.0)).color(TEXT2())).wrap());
-                                        });
-                                    }
-                                }
-                            }
-                        });
-                        ui.add_space(14.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui::button_h(ui, l("понятно", "got it"), ui::Kind::Accent, 34.0).clicked() {
-                                close = true;
-                            }
-                        });
-                    });
-            });
+            let area = egui::Area::new(egui::Id::unique("whats-new")).order(egui::Order::Tooltip).fixed_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER);
+            let answer = area.show(ctx, |ui| if ui::panels() { news_panel(ui, screen.size(), title, &notes, fresh) } else { news_sheet(ui, screen.size(), title, &notes, fresh) }).inner;
+            match answer {
+                Some(NewsClick::Close) => close = true,
+                Some(NewsClick::All) => {
+                    close = true;
+                    all = true;
+                }
+                None => {}
+            }
             if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
                 close = true;
             }
         }
         if close {
-            self.changelog_open = false;
+            self.changelog_open = all;
             if fresh {
                 self.cfg.seen_version = version.to_string();
                 let v = version.to_string();
@@ -2323,6 +2303,164 @@ fn brand_mark(ui: &mut egui::Ui, size: f32) {
         t
     });
     ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+}
+
+enum NewsClick {
+    Close,
+    All,
+}
+
+/// The news on a sheet of its own, with the buttons as capsules under it.
+fn news_sheet(ui: &mut egui::Ui, screen: Vec2, title: &str, notes: &[Note], fresh: bool) -> Option<NewsClick> {
+    const BUTTON: f32 = 40.0;
+    let w = 460f32.min(screen.x - 60.0);
+    let mut out = None;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    news_frame(22).inner_margin(egui::Margin { left: 28, right: 12, top: 24, bottom: 22 }).show(ui, |ui| {
+        ui.set_width(w - 40.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 9.0;
+            ui.label(egui::RichText::new(title).font(font_semibold(19.0)).color(TEXT()));
+            if fresh {
+                ui.label(egui::RichText::new(crate::update::current()).font(mono(12.5)).color(DIM()));
+            }
+        });
+        ui.add_space(8.0);
+        let h = 420f32.min(screen.y - 60.0 - 46.0 - 34.0 - BUTTON - 10.0);
+        egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+            ui.set_max_width(w - 56.0);
+            news_lines(ui, notes);
+        });
+    });
+    ui.add_space(10.0);
+    let row = egui::Id::unique("whats-new-buttons");
+    // centred under the sheet by last frame's width
+    let bw = ui.data(|d| d.get_temp::<f32>(row)).unwrap_or(0.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(((w - bw) / 2.0).max(0.0));
+        let x0 = ui.cursor().left();
+        if fresh {
+            if ui::capsule_button(ui, l("все версии", "all versions"), ui::Kind::Ghost, BUTTON).clicked() {
+                out = Some(NewsClick::All);
+            }
+            ui.add_space(8.0);
+        }
+        if ui::capsule_button(ui, l("понятно", "got it"), ui::Kind::Accent, BUTTON).clicked() {
+            out = Some(NewsClick::Close);
+        }
+        let now = ui.cursor().left() - x0;
+        if now != bw {
+            ui.data_mut(|d| d.insert_temp(row, now));
+            ui.ctx().request_repaint();
+        }
+    });
+    out
+}
+
+/// The news on a panel: the headings side by side, the buttons on its foot.
+fn news_panel(ui: &mut egui::Ui, screen: Vec2, title: &str, notes: &[Note], fresh: bool) -> Option<NewsClick> {
+    let w = 560f32.min(screen.x - 60.0);
+    let mut out = None;
+    let frame = news_frame(12);
+    let r = frame.corner_radius;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    frame.show(ui, |ui| {
+        ui.set_width(w);
+        egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 12, top: 22, bottom: 18 }).show(ui, |ui| {
+            ui.set_width(w - 36.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                brand_mark(ui, 30.0);
+                ui.label(egui::RichText::new(title).font(font_semibold(19.0)).color(TEXT()));
+                if fresh {
+                    ui.label(egui::RichText::new(crate::update::current()).font(mono(12.5)).color(DIM()));
+                }
+            });
+            ui.add_space(10.0);
+            let h = 400f32.min(screen.y - 60.0 - 80.0 - 54.0);
+            egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                let inner = w - 52.0;
+                match two_columns(notes).filter(|_| fresh) {
+                    Some((a, b)) => {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 24.0;
+                            for part in [a, b] {
+                                ui.vertical(|ui| {
+                                    ui.set_width((inner - 24.0) / 2.0);
+                                    news_lines(ui, part);
+                                });
+                            }
+                        });
+                    }
+                    None => {
+                        ui.set_max_width(inner);
+                        news_lines(ui, notes);
+                    }
+                }
+            });
+        });
+        let (foot, _) = ui.allocate_exact_size(vec2(w, 54.0), Sense::hover());
+        let round = egui::CornerRadius { nw: 0, ne: 0, sw: r.sw, se: r.se };
+        ui.painter().rect_filled(foot, round, if theme::glass() { ui::well() } else { HOVER() });
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(foot.shrink2(vec2(12.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        if ui::button_h(&mut row, l("понятно", "got it"), ui::Kind::Accent, 34.0).clicked() {
+            out = Some(NewsClick::Close);
+        }
+        if fresh {
+            row.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if ui::button_h(ui, l("все версии", "all versions"), ui::Kind::Ghost, 34.0).clicked() {
+                    out = Some(NewsClick::All);
+                }
+            });
+        }
+    });
+    out
+}
+
+/// No outline: the window behind is darkened already.
+fn news_frame(radius: u8) -> egui::Frame {
+    if theme::glass() || theme::look("popup", 0) != Default::default() { ui::float_frame(radius) } else { egui::Frame::new().fill(PANEL()).corner_radius(radius) }
+}
+
+/// The notes split at a heading into two columns of about the same length.
+fn two_columns(notes: &[Note]) -> Option<(&[Note], &[Note])> {
+    let len = |part: &[Note]| -> usize {
+        part.iter().map(|n| match n { Note::Item(t) => t.chars().count() + 20, _ => 40 }).sum()
+    };
+    (1..notes.len())
+        .filter(|i| matches!(notes[*i], Note::Heading(_)))
+        .min_by_key(|i| len(&notes[..*i]).max(len(&notes[*i..])))
+        .map(|i| notes.split_at(i))
+}
+
+fn news_lines(ui: &mut egui::Ui, notes: &[Note]) {
+    ui.spacing_mut().item_spacing.y = 6.0;
+    for (i, note) in notes.iter().enumerate() {
+        match note {
+            Note::Version(v) => {
+                if i > 0 {
+                    ui.add_space(14.0);
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, ui::hairline()));
+                    ui.add_space(6.0);
+                }
+                ui.label(egui::RichText::new(v).font(mono(12.5)).color(ACCENT()));
+            }
+            Note::Heading(text) => {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(text).font(font_medium(13.5)).color(TEXT()));
+            }
+            Note::Item(text) => {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (dot, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
+                    ui.painter().circle_filled(pos2(dot.center().x, dot.top() + 9.0), 2.0, FAINT());
+                    ui.add(egui::Label::new(egui::RichText::new(text).font(font(13.0)).color(TEXT2())).wrap());
+                });
+            }
+        }
+    }
 }
 
 /// A line of release notes.

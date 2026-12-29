@@ -188,7 +188,7 @@ mod db {
 
     const URL: &str = "https://discord.com/api/v9/applications/detectable";
     const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-    const OS: &str = if cfg!(windows) { "win32" } else { "darwin" };
+    const OS: &str = if cfg!(windows) { "win32" } else if cfg!(target_os = "linux") { "linux" } else { "darwin" };
     /// Program names too plain to say which game it is.
     const PLAIN: &[&str] = &[
         "game.exe", "launcher.exe", "client.exe", "start.exe", "main.exe", "app.exe", "play.exe", "run.exe", "server.exe",

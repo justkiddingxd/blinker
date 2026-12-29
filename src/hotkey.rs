@@ -2,7 +2,7 @@
 //! Keys are Windows virtual-key codes on every platform (macOS maps them to
 //! its own key codes only when registering), so config files stay portable.
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 use crate::win::vk::*;
 #[cfg(windows)]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -13,7 +13,7 @@ pub struct Combo {
     pub vk: u32,
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 const MODS: [(u32, &str); 4] = [(MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift"), (MOD_WIN, "Win")];
 /// macOS order and names: ⌃ ⌥ ⇧ ⌘ (`Win` / `Alt` are still read, see `parse`).
 #[cfg(target_os = "macos")]
@@ -119,7 +119,7 @@ pub fn poll_pressed() -> Option<Combo> {
     key_name(vk).map(|_| Combo { mods, vk })
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub fn poll_pressed() -> Option<Combo> {
     use crate::win::key_down;
     let modifier_vks = [
@@ -162,8 +162,8 @@ pub fn pressed(input: &eframe::egui::InputState, binding: &str) -> bool {
     };
     let Some(key) = Key::from_name(&name) else { return false };
     let want = |m: u32| c.mods & m != 0;
-    // the Windows key never reaches egui
-    if cfg!(windows) && want(MOD_WIN) {
+    // the Windows / Super key never reaches egui
+    if !cfg!(target_os = "macos") && want(MOD_WIN) {
         return false;
     }
     let m = input.modifiers;
