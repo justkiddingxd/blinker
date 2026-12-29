@@ -6,8 +6,8 @@ blinker для Linux (x86_64, glibc 2.31+: Ubuntu 20.04, Debian 11, Fedora 32 и
   Ярлык в меню программ он создаст сам.
 
 Что поставить из пакетов системы
-  Debian, Ubuntu:  sudo apt install libasound2 ffmpeg curl pulseaudio-utils xdg-utils
-  Fedora:          sudo dnf install alsa-lib ffmpeg curl pulseaudio-utils xdg-utils
+  Debian, Ubuntu:  sudo apt install ffmpeg curl pulseaudio-utils xdg-utils
+  Fedora:          sudo dnf install alsa-lib ffmpeg-free curl pulseaudio-utils xdg-utils
   Arch:            sudo pacman -S alsa-lib ffmpeg curl libpulse xdg-utils
   ffmpeg         запись экрана, повтор, редактор видео
   pulseaudio-utils (parec, pactl)   звук в записи; работает и с PipeWire
@@ -35,8 +35,8 @@ Running it
   It adds itself to the applications menu.
 
 What to install from your system's packages
-  Debian, Ubuntu:  sudo apt install libasound2 ffmpeg curl pulseaudio-utils xdg-utils
-  Fedora:          sudo dnf install alsa-lib ffmpeg curl pulseaudio-utils xdg-utils
+  Debian, Ubuntu:  sudo apt install ffmpeg curl pulseaudio-utils xdg-utils
+  Fedora:          sudo dnf install alsa-lib ffmpeg-free curl pulseaudio-utils xdg-utils
   Arch:            sudo pacman -S alsa-lib ffmpeg curl libpulse xdg-utils
   ffmpeg         screen recording, the replay, the video editor
   pulseaudio-utils (parec, pactl)   sound in recordings; works with PipeWire too

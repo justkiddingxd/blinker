@@ -99,7 +99,7 @@ Windows SmartScreen may warn about an unsigned app: click *More info → Run any
 - **Microphone**, if you record it (needs macOS 15).
 - **Input Monitoring**, only to show key combos in recordings. Clicks are shown without it.
 
-**Linux (x86_64, Ubuntu 20.04 / Debian 11 or newer):** download `blinker-linux-x86_64.tar.gz` from Releases, put `blinker` somewhere it stays (`~/.local/bin`) and run it. Recording needs ffmpeg: `sudo apt install libasound2 ffmpeg curl pulseaudio-utils xdg-utils` (other distributions and Wayland are in the archive's readme). It works best in X11; in a Wayland session captures, recording and hotkeys go through the desktop's own prompts.
+**Linux (x86_64, Ubuntu 20.04 / Debian 11 or newer):** download `blinker-linux-x86_64.tar.gz` from Releases, put `blinker` somewhere it stays (`~/.local/bin`) and run it. Recording needs ffmpeg: `sudo apt install ffmpeg curl pulseaudio-utils xdg-utils` (other distributions and Wayland are in the archive's readme). It works best in X11; in a Wayland session captures, recording and hotkeys go through the desktop's own prompts.
 
 ## Build
 

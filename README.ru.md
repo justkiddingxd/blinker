@@ -99,7 +99,7 @@ Windows SmartScreen может ругнуться на неподписанну�
 - **Микрофон**, если записываешь его (нужна macOS 15).
 - **Мониторинг ввода**, только чтобы показывать сочетания клавиш в записи. Клики видны и без него.
 
-**Linux (x86_64, Ubuntu 20.04 / Debian 11 и новее):** скачай `blinker-linux-x86_64.tar.gz` в Releases, положи `blinker` в постоянное место (`~/.local/bin`) и запусти. Для записи нужен ffmpeg: `sudo apt install libasound2 ffmpeg curl pulseaudio-utils xdg-utils` (другие дистрибутивы и Wayland — в README внутри архива). Лучше всего работает в X11; в сессии Wayland снимки, запись и клавиши идут через запросы рабочего стола.
+**Linux (x86_64, Ubuntu 20.04 / Debian 11 и новее):** скачай `blinker-linux-x86_64.tar.gz` в Releases, положи `blinker` в постоянное место (`~/.local/bin`) и запусти. Для записи нужен ffmpeg: `sudo apt install ffmpeg curl pulseaudio-utils xdg-utils` (другие дистрибутивы и Wayland — в README внутри архива). Лучше всего работает в X11; в сессии Wayland снимки, запись и клавиши идут через запросы рабочего стола.
 
 ## Сборка
 

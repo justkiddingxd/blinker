@@ -11,8 +11,8 @@ pub fn command(name: &str) -> Result<Command, String> {
     let beside = || crate::win::exe().parent().map(|d| d.join(name)).filter(|p| p.is_file());
     let path: PathBuf = beside().or_else(|| crate::win::tool(name)).ok_or_else(|| {
         crate::i18n::l(
-            "нужен ffmpeg: поставь его из пакетов системы (sudo apt install ffmpeg, sudo dnf install ffmpeg, sudo pacman -S ffmpeg)",
-            "ffmpeg is needed: install it from your system's packages (sudo apt install ffmpeg, sudo dnf install ffmpeg, sudo pacman -S ffmpeg)",
+            "нужен ffmpeg: поставь его из пакетов системы (sudo apt install ffmpeg, sudo dnf install ffmpeg-free, sudo pacman -S ffmpeg)",
+            "ffmpeg is needed: install it from your system's packages (sudo apt install ffmpeg, sudo dnf install ffmpeg-free, sudo pacman -S ffmpeg)",
         )
         .to_string()
     })?;
