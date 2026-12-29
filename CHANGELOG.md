@@ -7,14 +7,14 @@ Each version's section has a Russian half, `---`, then an English one: the app s
 **Linux**
 - Горячие клавиши в сессии Wayland: blinker теперь называет себя рабочему столу. Без этого новые версии системы не давали их программе, запущенной из терминала.
 - В GNOME до 48 (например, в Ubuntu 24.04), где программам клавиш не дают, blinker сам добавляет их в клавиши рабочего стола и убирает, когда его закрываешь. Клавиши, занятые самой системой (обычно PrtSc и Shift+PrtSc), остаются за ней и подсвечены красным.
-- Если рабочий стол клавиш не даёт совсем, в настройках написано, какие команды назначить вместо них.
+- Если рабочий стол клавиш не даёт совсем, в настройках написано, какие команды назначить вместо них. Для niri там есть кнопка, которая копирует готовые строки.
 
 ---
 
 **Linux**
 - Hotkeys in a Wayland session: blinker now tells the desktop its name. Without it newer systems gave none to a program started from a terminal.
 - GNOME before 48 (Ubuntu 24.04, for example) gives programs no keys of their own, so blinker adds them to the desktop's shortcuts itself and takes them out when it quits. The ones the system uses (PrtSc and Shift+PrtSc, as a rule) stay with it and are outlined in red.
-- Where the desktop gives no keys at all, the settings say which commands to put on keys instead.
+- Where the desktop gives no keys at all, the settings say which commands to put on keys instead. For niri a button copies the lines for its config.
 
 ## 0.4.10
 

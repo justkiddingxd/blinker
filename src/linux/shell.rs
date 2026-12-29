@@ -262,6 +262,19 @@ fn sorted(list: &std::collections::HashSet<String>) -> String {
     l.join(", ")
 }
 
+/// The settings' keys as lines for niri's `binds { }`.
+pub fn niri_binds(cfg: &crate::config::Config) -> String {
+    let exe = win::launcher().to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let mut out = String::new();
+    for (name, action) in ACTIONS {
+        for key in cfg.bindings(action).iter().filter_map(|b| portal_key(b)) {
+            let key = key.replace("CTRL+", "Ctrl+").replace("ALT+", "Alt+").replace("SHIFT+", "Shift+").replace("LOGO+", "Super+");
+            out += &format!("    {key} {{ spawn \"{exe}\" \"--{name}\"; }}\n");
+        }
+    }
+    out
+}
+
 fn ask_portal(shared: &Arc<Shared>, n: u32) {
     let cfg = shared.config();
     let mut list = Vec::new();
@@ -297,6 +310,10 @@ fn ask_portal(shared: &Arc<Shared>, n: u32) {
                 win::gnome::clear();
             }
             let mut bad = bad;
+            // none of them (Hyprland without binds of its own for them)
+            if without.len() == of_id.len() {
+                bad.insert(crate::config::KEYS_NONE.to_string());
+            }
             bad.extend(without.iter().filter_map(|id| of_id.get(id).cloned()));
             if !bad.is_empty() {
                 crate::config::log::error(format!("hotkeys: the desktop gave no {}", sorted(&bad)));
@@ -473,5 +490,13 @@ mod tests {
         assert_eq!(super::portal_key("PrintScreen").as_deref(), Some("Print"));
         assert_eq!(super::portal_key("Win+Num5").as_deref(), Some("LOGO+KP_5"));
         assert_eq!(super::portal_key("F9").as_deref(), Some("F9"));
+    }
+
+    #[test]
+    fn lines_for_niri() {
+        let cfg = crate::config::Config { hotkey_region: vec!["\\".into()], ..Default::default() };
+        let text = super::niri_binds(&cfg);
+        assert!(text.lines().next().is_some_and(|l| l.starts_with("    backslash { spawn \"/") && l.ends_with("\" \"--capture\"; }")), "{text}");
+        assert!(text.contains("    Ctrl+Shift+Print { spawn "), "{text}");
     }
 }

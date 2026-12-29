@@ -557,7 +557,7 @@ pub fn system_is_russian() -> bool {
 }
 
 /// The file that starts blinker: the AppImage when it runs from one.
-fn launcher() -> PathBuf {
+pub fn launcher() -> PathBuf {
     std::env::var_os("APPIMAGE").map(PathBuf::from).unwrap_or_else(exe)
 }
 

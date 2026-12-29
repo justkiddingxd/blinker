@@ -46,6 +46,10 @@ check "no portal: the settings know the desktop gives no keys" 'grep -qx "!none"
 "$bin" --quit; sleep 2
 if pgrep -x blinker >/dev/null; then echo "FAIL  it quits"; failed=1; else echo "ok    it quits"; fi
 
+# what niri's users read there
+XDG_CURRENT_DESKTOP=niri "$bin" --settings hotkeys >>"$out/tray-wayland.txt" 2>&1 & page=$!
+sleep 4; grim "$out/24-niri-hotkeys.png"; kill $page; sleep 1
+
 # a desktop with a portal that wants to know who asks
 python3 "$here/linux-portal.py" >"$out/portal.txt" 2>&1 & portal=$!
 sleep 1.5
