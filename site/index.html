@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>blinker · скриншоты и запись экрана</title>
-<meta name="description" content="Быстрая и тихая программа для скриншотов и записи экрана для macOS и Windows. Снять, разметить и отправить за пару нажатий.">
+<meta name="description" content="Быстрая и тихая программа для скриншотов и записи экрана для macOS, Windows и Linux. Снять, разметить и отправить за пару нажатий.">
 <meta property="og:title" content="blinker">
-<meta property="og:description" content="Скриншоты и запись экрана для macOS и Windows: снять, разметить и отправить за пару нажатий.">
+<meta property="og:description" content="Скриншоты и запись экрана для macOS, Windows и Linux: снять, разметить и отправить за пару нажатий.">
 <meta property="og:image" content="https://blinker.cool/assets/logo.png">
 <meta property="og:url" content="https://blinker.cool/">
 <meta name="theme-color" content="#161615">
@@ -56,7 +56,8 @@ kbd {
 @media (max-width: 600px) { .wrap { padding: 0 16px; } }
 
 /* one system at a time: html[data-os] picks it */
-html[data-os="mac"] .only-win, html[data-os="win"] .only-mac { display: none !important; }
+html:not([data-os="mac"]) .only-mac, html:not([data-os="win"]) .only-win, html:not([data-os="linux"]) .only-linux,
+html[data-os="mac"] .not-mac { display: none !important; }
 
 /* header */
 header { position: sticky; top: 0; z-index: 5; background: rgba(22, 22, 21, .86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--line-soft); }
@@ -223,17 +224,19 @@ footer .grow { flex: 1; }
   <div class="wrap top">
     <div class="hero">
       <h1 data-t="h1">Скриншоты и запись экрана за пару нажатий</h1>
-      <p class="lead" data-t="lead">Быстрая и тихая программа для macOS и Windows. Снимай, размечай и отправляй, не открывая лишних окон. Живёт в строке меню или трее и не мешает.</p>
-      <p class="away" data-t="away">blinker работает на macOS и Windows. Открой эту страницу на компьютере или скачай нужную версию:</p>
+      <p class="lead" data-t="lead">Быстрая и тихая программа для macOS, Windows и Linux. Снимай, размечай и отправляй, не открывая лишних окон. Живёт в строке меню или трее и не мешает.</p>
+      <p class="away" data-t="away">blinker работает на macOS, Windows и Linux. Открой эту страницу на компьютере или скачай нужную версию:</p>
       <div class="get">
         <a class="dl primary" id="dl-main" href="https://github.com/justkiddingxd/blinker/releases/latest/download/Blinker.dmg">
           <svg class="only-mac" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.46c-.02-2.2 1.8-3.26 1.88-3.31-1.02-1.5-2.62-1.7-3.19-1.72-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76-1.48.02-2.85.86-3.61 2.19-1.54 2.67-.39 6.62 1.11 8.79.73 1.06 1.6 2.25 2.75 2.21 1.1-.04 1.52-.71 2.85-.71 1.33 0 1.71.71 2.87.69 1.19-.02 1.94-1.08 2.66-2.15.84-1.23 1.19-2.42 1.21-2.48-.03-.01-2.32-.89-2.34-3.53zM14.18 6c.61-.74 1.02-1.76.91-2.78-.88.04-1.94.59-2.57 1.32-.56.65-1.06 1.69-.92 2.69.98.08 1.98-.5 2.58-1.23z"/></svg>
           <svg class="only-win" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.1 10.4 4v7.2H3V5.1zm8.3-1.2L21 2.5v8.7h-9.7V3.9zM3 12.6h7.4v7.3L3 18.9v-6.3zm8.3 0H21v8.9l-9.7-1.4v-7.5z"/></svg>
-          <span><b class="only-mac" data-t="dl_mac">Скачать для macOS</b><b class="only-win" data-t="dl_win">Скачать для Windows</b><small id="dl-meta"></small></span>
+          <svg class="only-linux" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M7 9l3.2 3L7 15M13 15h4"/></svg>
+          <span><b class="only-mac" data-t="dl_mac">Скачать для macOS</b><b class="only-win" data-t="dl_win">Скачать для Windows</b><b class="only-linux" data-t="dl_linux">Скачать для Linux</b><small id="dl-meta"></small></span>
         </a>
         <span class="other">
-          <a class="only-mac" href="#" data-switch="win" data-t="other_win">или для Windows</a>
-          <a class="only-win" href="#" data-switch="mac" data-t="other_mac">или для macOS</a>
+          <span class="only-mac" data-t="other_mac">или для <a href="#" data-switch="win">Windows</a> и <a href="#" data-switch="linux">Linux</a></span>
+          <span class="only-win" data-t="other_win">или для <a href="#" data-switch="mac">macOS</a> и <a href="#" data-switch="linux">Linux</a></span>
+          <span class="only-linux" data-t="other_linux">или для <a href="#" data-switch="mac">macOS</a> и <a href="#" data-switch="win">Windows</a></span>
         </span>
       </div>
       <p class="meta"><span id="version"></span><a href="https://github.com/justkiddingxd/blinker/releases" data-t="all_releases">все версии на GitHub</a></p>
@@ -259,7 +262,7 @@ footer .grow { flex: 1; }
         <span class="count" id="count">1 / 3</span>
         <span data-cap="0"><b data-t="cap_shot_h">Снимок области.</b> <span data-t="cap_shot">Выделил, поставил стрелку и номера шагов, размыл почту, скопировал.</span></span>
         <span data-cap="1" hidden><b data-t="cap_rec_h">Запись экрана.</b> <span data-t="cap_rec">Выделил область в режиме записи, записал с таймером, остановил: видео сохранено.</span></span>
-        <span data-cap="2" hidden><b data-t="cap_replay_h">Повтор.</b> <span data-t="cap_replay">Что-то случилось на экране, нажал</span> <kbd class="only-mac">⌥⇧⌘7</kbd><kbd class="only-win">Ctrl+Alt+PrtSc</kbd><span data-t="cap_replay2">: последние секунды уже в видео.</span></span>
+        <span data-cap="2" hidden><b data-t="cap_replay_h">Повтор.</b> <span data-t="cap_replay">Что-то случилось на экране, нажал</span> <kbd class="only-mac">⌥⇧⌘7</kbd><kbd class="not-mac">Ctrl+Alt+PrtSc</kbd><span data-t="cap_replay2">: последние секунды уже в видео.</span></span>
       </figcaption>
     </figure>
   </div>
@@ -272,17 +275,17 @@ footer .grow { flex: 1; }
         <div class="group">
           <h3 data-t="g_shots">снимки</h3>
           <div class="rows">
-            <div class="row"><div><b data-t="f1_h">Снимок области</b><span data-t="f1">Экран замирает, лупа показывает пиксели и цвет. Клик по окну снимает только его.</span></div><kbd class="only-mac">⇧⌘2</kbd><kbd class="only-win">PrtSc</kbd></div>
+            <div class="row"><div><b data-t="f1_h">Снимок области</b><span data-t="f1">Экран замирает, лупа показывает пиксели и цвет. Клик по окну снимает только его.</span></div><kbd class="only-mac">⇧⌘2</kbd><kbd class="not-mac">PrtSc</kbd></div>
             <div class="row"><div><b data-t="f2_h">Разметка до снимка</b><span data-t="f2">Стрелки, номера шагов, маркер, текст, размытие и заливка прямо на выделении.</span></div></div>
-            <div class="row"><div><b data-t="f3_h">Действие одной клавишей</b><span data-t="f3">Скопировать, сохранить, закрепить поверх окон, красивый снимок с фоном или ссылка.</span></div><kbd class="only-mac">⌘C</kbd><kbd class="only-win">Ctrl+C</kbd></div>
+            <div class="row"><div><b data-t="f3_h">Действие одной клавишей</b><span data-t="f3">Скопировать, сохранить, закрепить поверх окон, красивый снимок с фоном или ссылка.</span></div><kbd class="only-mac">⌘C</kbd><kbd class="not-mac">Ctrl+C</kbd></div>
             <div class="row"><div><b data-t="f4_h">Редактор и история</b><span data-t="f4">Правка снимков после съёмки и окно со всеми снимками и загрузками.</span></div></div>
           </div>
         </div>
         <div class="group">
           <h3 data-t="g_video">видео</h3>
           <div class="rows">
-            <div class="row"><div><b data-t="f5_h">Запись экрана</b><span data-t="f5">Область, окно или монитор в MP4 на аппаратном кодировщике. Звук системы и микрофон на отдельных дорожках.</span></div><kbd class="only-mac">⇧⌘7</kbd><kbd class="only-win">Ctrl+Shift+PrtSc</kbd></div>
-            <div class="row"><div><b><span data-t="f6_h">Повтор</span><i class="dot" aria-hidden="true"></i></b><span data-t="f6">Последние минуты экрана всегда готовы к сохранению. Пока повтор пишется, на значке в трее красная точка.</span></div><kbd class="only-mac">⌥⇧⌘7</kbd><kbd class="only-win">Ctrl+Alt+PrtSc</kbd></div>
+            <div class="row"><div><b data-t="f5_h">Запись экрана</b><span data-t="f5">Область, окно или монитор в MP4 на аппаратном кодировщике. Звук системы и микрофон на отдельных дорожках.</span></div><kbd class="only-mac">⇧⌘7</kbd><kbd class="not-mac">Ctrl+Shift+PrtSc</kbd></div>
+            <div class="row"><div><b><span data-t="f6_h">Повтор</span><i class="dot" aria-hidden="true"></i></b><span data-t="f6">Последние минуты экрана всегда готовы к сохранению. Пока повтор пишется, на значке в трее красная точка.</span></div><kbd class="only-mac">⌥⇧⌘7</kbd><kbd class="not-mac">Ctrl+Alt+PrtSc</kbd></div>
             <div class="row"><div><b data-t="f7_h">GIF</b><span data-t="f7">Лёгкие гифки встроенным кодировщиком: одна палитра и только изменившиеся участки.</span></div></div>
             <div class="row"><div><b data-t="f8_h">Редактор видео</b><span data-t="f8">Обрезка, громкость дорожек, метки, MP4 для мессенджеров, GIF или только звук.</span></div></div>
           </div>
@@ -312,10 +315,12 @@ footer .grow { flex: 1; }
           <h2 data-t="inst_h">Установка</h2>
           <p class="sub only-mac" data-t="mac_sub">blinker не подписан платным сертификатом Apple, поэтому при первом запуске macOS его придержит. Это нормально и занимает пару минут, один раз.</p>
           <p class="sub only-win" data-t="win_sub">Один файл, ставить ничего не нужно.</p>
+          <p class="sub only-linux" data-t="linux_sub">Для x86_64: Ubuntu 20.04, Debian 11, Fedora 32 и новее. Лучше всего работает в X11.</p>
         </div>
         <div class="seg" role="group" aria-label="system">
           <button type="button" data-os="mac">macOS</button>
           <button type="button" data-os="win">Windows</button>
+          <button type="button" data-os="linux">Linux</button>
         </div>
       </div>
 
@@ -404,6 +409,46 @@ footer .grow { flex: 1; }
           </div>
         </div>
       </div>
+
+      <div class="only-linux">
+        <div class="guide">
+          <div class="step">
+            <h3 data-t="l1_h">Поставь ffmpeg</h3>
+            <p data-t="l1">Он нужен для записи и видео, остальное в команде — для звука и загрузки. Команда для Ubuntu и Debian, для Fedora и Arch она есть в README внутри архива.</p>
+            <div class="cmd"><code>sudo apt install ffmpeg curl pulseaudio-utils xdg-utils</code><button type="button" data-copy data-t="copy">скопировать</button></div>
+          </div>
+          <div class="step">
+            <h3 data-t="l2_h">Скачай, распакуй и запусти</h3>
+            <p data-t="l2">Скачай <b>blinker-linux-x86_64.tar.gz</b> и выполни команду в папке с ним. В меню программ blinker добавится сам.</p>
+            <div class="cmd"><code>tar xzf blinker-linux-x86_64.tar.gz &amp;&amp; mkdir -p ~/.local/bin &amp;&amp; cp blinker-linux-x86_64/blinker ~/.local/bin/ &amp;&amp; ~/.local/bin/blinker</code><button type="button" data-copy data-t="copy">скопировать</button></div>
+          </div>
+          <div class="step">
+            <h3 data-t="l3_h">Готово</h3>
+            <p data-t="l3">Откроются настройки, а blinker останется в трее. <kbd>PrtSc</kbd> область, <kbd>Ctrl+Shift+PrtSc</kbd> запись.</p>
+          </div>
+        </div>
+        <div class="trouble">
+          <h3 data-t="t_h">если что-то не так</h3>
+          <div class="rows">
+            <details>
+              <summary data-t="l_way_h">Сессия Wayland</summary>
+              <div><p data-t="l_way">Снимки, запись и клавиши там идут через запросы рабочего стола: разреши их, когда он спросит. Для записи поставь ещё <b>gstreamer1.0-tools</b> и <b>gstreamer1.0-pipewire</b>. Отдельное окно в Wayland не записать, только экран или область.</p></div>
+            </details>
+            <details>
+              <summary data-t="l_keys_h">Клавиши не работают в Wayland</summary>
+              <div><p data-t="l_keys">Не каждый рабочий стол отдаёт их программам. Тогда назначь команды в настройках системы: <b>blinker --capture</b> область, <b>--screen</b> весь экран, <b>--record</b> запись, <b>--replay</b> повтор.</p></div>
+            </details>
+            <details>
+              <summary data-t="l_tray_h">Нет значка в трее</summary>
+              <div><p data-t="l_tray">В GNOME для него нужно расширение <b>AppIndicator</b>. В Ubuntu оно уже стоит.</p></div>
+            </details>
+            <details>
+              <summary data-t="t3_h">Сочетание клавиш не срабатывает</summary>
+              <div><p data-t="t3">Его заняла другая программа. Открой настройки blinker, раздел «горячие клавиши»: занятые сочетания подсвечены красным, задай другое.</p></div>
+            </details>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -417,18 +462,19 @@ footer .grow { flex: 1; }
         <div class="seg" role="group" aria-label="system">
           <button type="button" data-os="mac">macOS</button>
           <button type="button" data-os="win">Windows</button>
+          <button type="button" data-os="linux">Linux</button>
         </div>
       </div>
       <div class="table">
         <table>
           <tbody>
-            <tr><td data-t="k1">снимок области</td><td><kbd class="only-mac">⇧⌘2</kbd><kbd class="only-win">PrtSc</kbd></td></tr>
-            <tr><td data-t="k2">весь экран</td><td><kbd class="only-mac">⇧⌘1</kbd><kbd class="only-win">Ctrl+PrtSc</kbd></td></tr>
-            <tr><td data-t="k3">повторить область</td><td><kbd class="only-mac">⌥⇧⌘2</kbd><kbd class="only-win">Shift+PrtSc</kbd></td></tr>
-            <tr><td data-t="k4">запись экрана (ещё раз: стоп)</td><td><kbd class="only-mac">⇧⌘7</kbd><kbd class="only-win">Ctrl+Shift+PrtSc</kbd></td></tr>
-            <tr><td data-t="k5">пауза записи</td><td><kbd class="only-mac">⌃⌥P</kbd><kbd class="only-win">Ctrl+Alt+P</kbd></td></tr>
-            <tr><td data-t="k6">сохранить повтор</td><td><kbd class="only-mac">⌥⇧⌘7</kbd><kbd class="only-win">Ctrl+Alt+PrtSc</kbd></td></tr>
-            <tr><td data-t="k7">в выделении: скопировать, сохранить</td><td><kbd class="only-mac">⌘C</kbd><kbd class="only-win">Ctrl+C</kbd> <kbd class="only-mac">⌘S</kbd><kbd class="only-win">Ctrl+S</kbd></td></tr>
+            <tr><td data-t="k1">снимок области</td><td><kbd class="only-mac">⇧⌘2</kbd><kbd class="not-mac">PrtSc</kbd></td></tr>
+            <tr><td data-t="k2">весь экран</td><td><kbd class="only-mac">⇧⌘1</kbd><kbd class="not-mac">Ctrl+PrtSc</kbd></td></tr>
+            <tr><td data-t="k3">повторить область</td><td><kbd class="only-mac">⌥⇧⌘2</kbd><kbd class="not-mac">Shift+PrtSc</kbd></td></tr>
+            <tr><td data-t="k4">запись экрана (ещё раз: стоп)</td><td><kbd class="only-mac">⇧⌘7</kbd><kbd class="not-mac">Ctrl+Shift+PrtSc</kbd></td></tr>
+            <tr><td data-t="k5">пауза записи</td><td><kbd class="only-mac">⌃⌥P</kbd><kbd class="not-mac">Ctrl+Alt+P</kbd></td></tr>
+            <tr><td data-t="k6">сохранить повтор</td><td><kbd class="only-mac">⌥⇧⌘7</kbd><kbd class="not-mac">Ctrl+Alt+PrtSc</kbd></td></tr>
+            <tr><td data-t="k7">в выделении: скопировать, сохранить</td><td><kbd class="only-mac">⌘C</kbd><kbd class="not-mac">Ctrl+C</kbd> <kbd class="only-mac">⌘S</kbd><kbd class="not-mac">Ctrl+S</kbd></td></tr>
           </tbody>
         </table>
       </div>
@@ -450,7 +496,7 @@ footer .grow { flex: 1; }
 (function () {
   "use strict";
   var REPO = "justkiddingxd/blinker";
-  var ASSET = { mac: "Blinker.dmg", win: "blinker.exe" };
+  var ASSET = { mac: "Blinker.dmg", win: "blinker.exe", linux: "blinker-linux-x86_64.tar.gz" };
 
   var T = {
     en: {
@@ -458,14 +504,17 @@ footer .grow { flex: 1; }
       nav_install: "install",
       nav_keys: "hotkeys",
       h1: "Screenshots and screen recording in a couple of keystrokes",
-      lead: "A fast, quiet app for macOS and Windows. Capture, annotate and share without extra windows. It lives in the menu bar or the tray and stays out of the way.",
-      away: "blinker runs on macOS and Windows. Open this page on a computer or download the version you need:",
+      lead: "A fast, quiet app for macOS, Windows and Linux. Capture, annotate and share without extra windows. It lives in the menu bar or the tray and stays out of the way.",
+      away: "blinker runs on macOS, Windows and Linux. Open this page on a computer or download the version you need:",
       dl_mac: "Download for macOS",
       dl_win: "Download for Windows",
+      dl_linux: "Download for Linux",
       dl_mac_meta: "macOS 14 or newer",
       dl_win_meta: "Windows 10 / 11 · one .exe",
-      other_win: "or for Windows",
-      other_mac: "or for macOS",
+      dl_linux_meta: "x86_64 · .tar.gz",
+      other_mac: 'or for <a href="#" data-switch="win">Windows</a> and <a href="#" data-switch="linux">Linux</a>',
+      other_win: 'or for <a href="#" data-switch="mac">macOS</a> and <a href="#" data-switch="linux">Linux</a>',
+      other_linux: 'or for <a href="#" data-switch="mac">macOS</a> and <a href="#" data-switch="win">Windows</a>',
       all_releases: "all releases on GitHub",
       cap_shot_h: "Area capture.",
       cap_shot: "Select, add an arrow and numbered steps, blur the email, copy.",
@@ -507,6 +556,7 @@ footer .grow { flex: 1; }
       inst_h: "Install",
       mac_sub: "blinker isn't signed with a paid Apple certificate, so macOS holds it back the first time. That's expected and takes a couple of minutes, once.",
       win_sub: "One file, nothing to install.",
+      linux_sub: "For x86_64: Ubuntu 20.04, Debian 11, Fedora 32 and newer. It works best in X11.",
       m1_h: "Download it and move it to Applications",
       m1: "Download <b>Blinker.dmg</b> and open it. Drag <b>Blinker</b> onto the <b>Applications</b> shortcut in the same window.",
       m2_h: "Open it and press Done",
@@ -540,6 +590,18 @@ footer .grow { flex: 1; }
       w3: "The settings open and blinker stays in the tray. <kbd>PrtSc</kbd> area, <kbd>Ctrl+Shift+PrtSc</kbd> recording.",
       w_prt_h: "PrtSc opens the Snipping Tool",
       w_prt: "Turn off <b>Settings → Accessibility → Keyboard → Use the Print Screen key to open screen capture</b>.",
+      l1_h: "Install ffmpeg",
+      l1: "Recording and video need it; the rest of the command is for sound and uploads. This one is for Ubuntu and Debian, the readme in the archive has Fedora and Arch.",
+      l2_h: "Download, unpack and run it",
+      l2: "Download <b>blinker-linux-x86_64.tar.gz</b> and run this in the folder it's in. blinker adds itself to the applications menu.",
+      l3_h: "Done",
+      l3: "The settings open and blinker stays in the tray. <kbd>PrtSc</kbd> area, <kbd>Ctrl+Shift+PrtSc</kbd> recording.",
+      l_way_h: "A Wayland session",
+      l_way: "Captures, recording and hotkeys go through the desktop's own prompts there: allow them when it asks. Recording also needs <b>gstreamer1.0-tools</b> and <b>gstreamer1.0-pipewire</b>. A single window can't be recorded in Wayland, only a screen or an area.",
+      l_keys_h: "Hotkeys do nothing in Wayland",
+      l_keys: "Not every desktop gives them to apps. Then put these commands on keys in the system's settings: <b>blinker --capture</b> area, <b>--screen</b> whole screen, <b>--record</b> recording, <b>--replay</b> replay.",
+      l_tray_h: "No tray icon",
+      l_tray: "GNOME needs the <b>AppIndicator</b> extension for it. Ubuntu already has it.",
       keys_h: "Hotkeys",
       keys_sub: "All global hotkeys can be changed in settings.",
       k1: "area",
@@ -565,6 +627,7 @@ footer .grow { flex: 1; }
   });
   RU.dl_mac_meta = "macOS 14 и новее";
   RU.dl_win_meta = "Windows 10 / 11 · один .exe";
+  RU.dl_linux_meta = "x86_64 · .tar.gz";
   RU.copied = "скопировано";
   RU.version = "версия {v} · ";
   RU.size = "{s} МБ";
@@ -598,7 +661,7 @@ footer .grow { flex: 1; }
     return "en";
   }
 
-  // the visitor's system: "mac", "win", or null (a phone, Linux)
+  // the visitor's system: "mac", "win", "linux", or null (a phone)
   function detectOS() {
     var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
     var ua = navigator.userAgent || "";
@@ -607,6 +670,8 @@ footer .grow { flex: 1; }
     if (/mac/.test(p) && navigator.maxTouchPoints > 1) return null;
     if (/mac/.test(p) || /Mac OS X/.test(ua)) return "mac";
     if (/win/.test(p) || /Windows/.test(ua)) return "win";
+    // the archive is x86_64; a phone asking for the desktop site says "Linux armv8l"
+    if (/linux/.test(p) && !/arm|aarch/i.test(navigator.platform || "")) return "linux";
     return null;
   }
 
@@ -646,7 +711,7 @@ footer .grow { flex: 1; }
     var dl = document.getElementById("dl-main");
     var a = release && release.assets[ASSET[os]];
     dl.href = a ? a.url : "https://github.com/" + REPO + "/releases/latest/download/" + ASSET[os];
-    var meta = t(os === "mac" ? "dl_mac_meta" : "dl_win_meta");
+    var meta = t("dl_" + os + "_meta");
     document.getElementById("dl-meta").textContent = a && a.size ? meta + " · " + mb(a.size) : meta;
     document.getElementById("version").textContent = release ? t("version").replace("{v}", release.version) : "";
   }
