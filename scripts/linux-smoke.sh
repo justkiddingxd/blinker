@@ -161,7 +161,7 @@ f=$(newest '*.mp4'); [ -n "$f" ] && { "$bin" --video "$f" >>"$out/windows.txt" 2
 
 # --- the tray menu
 n=$(count '*.png')
-echo "весь экран" > "$out/press"
+echo "снимок экрана" > "$out/press"
 check "the whole screen from the tray menu" until_ 8 more '*.png' "$n"
 sleep 7
 
