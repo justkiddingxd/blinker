@@ -75,6 +75,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xvfb xauth openbox picom xterm xdotool wmctrl xclip x11-xserver-utils dbus dbus-x11 python3-dbus python3-gi \
             sway xwayland grim \
+            libglib2.0-bin dconf-gsettings-backend gsettings-desktop-schemas gnome-settings-daemon-common gnome-shell-common mutter-common \
             libgl1-mesa-dri libglx-mesa0 libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
             pulseaudio pulseaudio-utils ffmpeg tesseract-ocr tesseract-ocr-rus fonts-dejavu-core
       - name: Unpack
@@ -85,7 +86,7 @@ jobs:
         run: timeout 420 bash scripts/linux-smoke.sh blinker-linux-x86_64/blinker smoke
       - name: In a Wayland session
         if: success() || failure()
-        run: timeout 90 bash scripts/linux-smoke-wayland.sh blinker-linux-x86_64/blinker smoke
+        run: timeout 150 bash scripts/linux-smoke-wayland.sh blinker-linux-x86_64/blinker smoke
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,6 +1,6 @@
 //! The always-on part of blinker on Linux: the tray icon (StatusNotifierItem),
-//! the global hotkeys (X11 key grabs, the desktop portal on Wayland) and the
-//! messages of the other blinker processes.
+//! the global hotkeys (X11 key grabs; on Wayland the desktop portal or GNOME's
+//! own shortcuts) and the messages of the other blinker processes.
 
 use crate::config::{HotkeyAction, TrayAction};
 use crate::hotkey;
@@ -34,6 +34,8 @@ static TRAY: OnceLock<Handle<Icon>> = OnceLock::new();
 static IS_TRAY: AtomicBool = AtomicBool::new(false);
 /// Which set of hotkeys is on: a thread with an older one ends.
 static KEYS: AtomicU32 = AtomicU32::new(0);
+/// The keys are among GNOME's own shortcuts; held while they change.
+static IN_GNOME: Mutex<bool> = Mutex::new(false);
 
 /// This process is the tray's.
 pub fn is_tray() -> bool {
@@ -45,6 +47,7 @@ pub struct ShellHandle;
 impl ShellHandle {
     pub fn shutdown(self) {
         KEYS.fetch_add(1, Ordering::SeqCst);
+        leave_gnome();
         if let Some(t) = TRAY.get() {
             t.shutdown().wait();
         }
@@ -95,6 +98,7 @@ fn message(shared: &Arc<Shared>, m: &str) {
             }
             Ok(WM_SUSPEND_HOTKEYS) => {
                 KEYS.fetch_add(1, Ordering::SeqCst);
+                leave_gnome();
             }
             Ok(WM_RESTART) => shared.push(Command::Restart),
             _ => {}
@@ -186,6 +190,9 @@ fn grab_keys(shared: &Shared, n: u32) {
             }
         }
     }
+    if !bad.is_empty() {
+        crate::config::log::error(format!("hotkeys: another program has {}", sorted(&bad)));
+    }
     failed(shared, bad);
     // a key held down repeats: only its first press counts
     let mut last = (0u8, 0u32);
@@ -249,21 +256,55 @@ fn portal_key(binding: &str) -> Option<String> {
     Some(out + &name)
 }
 
+fn sorted(list: &std::collections::HashSet<String>) -> String {
+    let mut l: Vec<&str> = list.iter().map(String::as_str).collect();
+    l.sort_unstable();
+    l.join(", ")
+}
+
 fn ask_portal(shared: &Arc<Shared>, n: u32) {
     let cfg = shared.config();
     let mut list = Vec::new();
+    let mut keys = Vec::new();
+    // the settings' bindings by the portal's ids
+    let mut of_id = std::collections::HashMap::new();
+    let mut unknown = std::collections::HashSet::new();
     for (name, action) in ACTIONS {
         for (i, binding) in cfg.bindings(action).iter().enumerate() {
-            if let Some(key) = portal_key(binding) {
-                let id = if i == 0 { name.to_string() } else { format!("{name}#{}", i + 1) };
-                list.push((id, format!("blinker: {}", action.label()), key));
-            }
+            let Some(key) = portal_key(binding) else {
+                unknown.insert(binding.clone());
+                continue;
+            };
+            let id = if i == 0 { name.to_string() } else { format!("{name}#{}", i + 1) };
+            let what = format!("blinker: {}", action.label());
+            of_id.insert(id.clone(), binding.clone());
+            keys.push(win::gnome::Key { action: name, what: what.clone(), key: key.clone(), binding: binding.clone() });
+            list.push((id, what, key));
         }
     }
-    let s = shared.clone();
+    if list.is_empty() {
+        failed(shared, unknown);
+        return;
+    }
+    let (s, s2) = (shared.clone(), shared.clone());
+    let bad = unknown.clone();
     let r = win::portal::shortcuts(
         &list,
         move || KEYS.load(Ordering::SeqCst) == n,
+        move |without| {
+            // left by a blinker that ended badly, or by one on an older GNOME
+            if win::gnome::here() {
+                win::gnome::clear();
+            }
+            let mut bad = bad;
+            bad.extend(without.iter().filter_map(|id| of_id.get(id).cloned()));
+            if !bad.is_empty() {
+                crate::config::log::error(format!("hotkeys: the desktop gave no {}", sorted(&bad)));
+            }
+            if KEYS.load(Ordering::SeqCst) == n {
+                failed(&s2, bad);
+            }
+        },
         move |id| {
             let name = id.split('#').next().unwrap_or(id);
             if let Some((_, a)) = ACTIONS.iter().find(|(a, _)| *a == name) {
@@ -271,12 +312,39 @@ fn ask_portal(shared: &Arc<Shared>, n: u32) {
             }
         },
     );
-    if let Err(e) = r {
-        crate::config::log::error(format!("hotkeys: this desktop gives programs no global ones ({e}); put `blinker --capture` on a key in its settings"));
-        let all = HotkeyAction::ALL.iter().flat_map(|a| cfg.bindings(*a).to_vec()).collect();
-        if KEYS.load(Ordering::SeqCst) == n {
-            failed(shared, all);
+    let Err(e) = r else { return };
+    let mut on = IN_GNOME.lock().unwrap();
+    if KEYS.load(Ordering::SeqCst) != n {
+        return;
+    }
+    let refused = e.is_empty();
+    if !refused && win::gnome::here() {
+        match win::gnome::set(&keys) {
+            Ok(mut bad) => {
+                *on = true;
+                crate::config::log::info(format!("hotkeys: among the desktop's own shortcuts ({e})"));
+                bad.extend(unknown);
+                if !bad.is_empty() {
+                    crate::config::log::error(format!("hotkeys: the desktop itself has {}", sorted(&bad)));
+                }
+                failed(shared, bad);
+                return;
+            }
+            Err(g) => crate::config::log::error(format!("hotkeys: {g}")),
         }
+    }
+    let why = if refused { "refused in the desktop's question".to_string() } else { format!("this desktop gives programs no global ones ({e}); put `blinker --capture` on a key in its settings") };
+    crate::config::log::error(format!("hotkeys: {why}"));
+    let mut all: std::collections::HashSet<String> = HotkeyAction::ALL.iter().flat_map(|a| cfg.bindings(*a).to_vec()).collect();
+    all.insert(if refused { crate::config::KEYS_REFUSED } else { crate::config::KEYS_NONE }.to_string());
+    failed(shared, all);
+}
+
+/// The keys out of GNOME's settings: blinker quits, or a new one is typed in.
+fn leave_gnome() {
+    let mut on = IN_GNOME.lock().unwrap();
+    if std::mem::take(&mut *on) {
+        win::gnome::clear();
     }
 }
 

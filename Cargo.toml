@@ -1,6 +1,6 @@
 [package]
 name = "blinker"
-version = "0.4.10"
+version = "0.4.11"
 edition = "2024"
 description = "Fast, quiet screenshot and screen recording tool for Windows, macOS and Linux"
 license = "GPL-3.0-only"

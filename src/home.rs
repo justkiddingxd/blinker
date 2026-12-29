@@ -1616,6 +1616,16 @@ impl HomeApp {
             t("нажми сочетание. esc отменяет, backspace удаляет это сочетание.")
         } else if cfg!(windows) && self.cfg.hotkey_region.iter().any(|b| b == "PrintScreen") {
             t("prtsc не работает? в параметрах windows выключи «клавиша print screen открывает ножницы»")
+        } else if failed.contains(config::KEYS_NONE) {
+            l(
+                "этот рабочий стол не даёт программам своих клавиш. назначь в его настройках команды: blinker --capture (область), --screen (весь экран), --record (запись), --replay (повтор)",
+                "this desktop gives programs no keys of their own. put these commands on keys in its settings: blinker --capture (region), --screen (full screen), --record (recording), --replay (replay)",
+            )
+        } else if failed.contains(config::KEYS_REFUSED) {
+            l(
+                "рабочий стол спросил про эти клавиши, и ему ответили «нет». перезапусти blinker, чтобы он спросил ещё раз",
+                "the desktop asked about these keys and the answer was no. restart blinker to be asked again",
+            )
         } else {
             ""
         };
@@ -2751,7 +2761,13 @@ fn chip(ui: &mut egui::Ui, binding: &str, failed: bool) -> ChipAction {
     if x_resp.on_hover_text(t("удалить")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
         return ChipAction::Remove;
     }
-    let tip = if failed { t("занято другой программой. клик, чтобы задать другое") } else { t("клик, чтобы перезаписать") };
+    let tip = if failed && cfg!(target_os = "linux") {
+        l("не работает: занято системой или другой программой. клик, чтобы задать другое", "not working: the system or another program has it. click to set another")
+    } else if failed {
+        t("занято другой программой. клик, чтобы задать другое")
+    } else {
+        t("клик, чтобы перезаписать")
+    };
     if resp.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked() {
         return ChipAction::Edit;
     }

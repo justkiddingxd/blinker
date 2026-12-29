@@ -155,11 +155,36 @@ pub fn cast(cursor: bool) -> Result<Cast, String> {
 // ---------------------------------------------------------------------------
 // Global shortcuts
 
+/// A connection the portal knows as blinker's (`blinker.desktop`): newer ones
+/// give global shortcuts only to a program with a name, and one started from
+/// a terminal has none otherwise.
+fn registered() -> Result<Connection, String> {
+    let mut tries = 0;
+    loop {
+        let c = Connection::session().map_err(say)?;
+        let r = Proxy::new(&c, DEST, PATH, "org.freedesktop.host.portal.Registry").and_then(|p| p.call::<_, _, ()>("Register", &("blinker", Options::new())));
+        match r {
+            // the desktop entry was written a moment ago: not seen yet
+            Err(zbus::Error::MethodError(name, what, _)) if name.starts_with("org.freedesktop.portal.Error") => {
+                if tries == 3 {
+                    crate::config::log::error(format!("the desktop portal doesn't take blinker's name: {}", what.unwrap_or_default()));
+                    return Ok(c);
+                }
+                tries += 1;
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            // done, or a portal without it (before 1.20), which doesn't ask
+            _ => return Ok(c),
+        }
+    }
+}
+
 /// Registers the shortcuts (id, what it does, "CTRL+SHIFT+s") with the
-/// desktop and calls `on` with the id of each one pressed. Blocks as long as
-/// `alive` says so; an error when the desktop has no such thing.
-pub fn shortcuts(list: &[(String, String, String)], alive: impl Fn() -> bool + Send + 'static, on: impl Fn(&str)) -> Result<(), String> {
-    let c = Connection::session().map_err(say)?;
+/// desktop, tells `bound` the ids it gave no key, and calls `on` with the id
+/// of each one pressed. Blocks as long as `alive` says so; an error when the
+/// desktop has no such thing (an empty one: the user said no).
+pub fn shortcuts(list: &[(String, String, String)], alive: impl Fn() -> bool + Send + 'static, bound: impl FnOnce(Vec<String>), on: impl Fn(&str)) -> Result<(), String> {
+    let c = registered()?;
     let p = Proxy::new(&c, DEST, PATH, "org.freedesktop.portal.GlobalShortcuts").map_err(say)?;
     let s = session(&c, &p)?;
     let pressed = p.receive_signal("Activated").map_err(say)?;
@@ -167,7 +192,13 @@ pub fn shortcuts(list: &[(String, String, String)], alive: impl Fn() -> bool + S
         .iter()
         .map(|(id, what, key)| (id.as_str(), Options::from([("description", Value::from(what.as_str())), ("preferred_trigger", Value::from(key.as_str()))])))
         .collect();
-    request(&c, |t| p.call("BindShortcuts", &(&s, keys, "", Options::from([("handle_token", Value::from(t))]))))?;
+    let r = request(&c, |t| p.call("BindShortcuts", &(&s, keys, "", Options::from([("handle_token", Value::from(t))]))))?;
+    let got: Option<Vec<(String, Results)>> = r.get("shortcuts").and_then(|v| v.try_clone().ok()).and_then(|v| v.try_into().ok());
+    // no list in the answer: nothing known to be wrong
+    bound(got.map_or_else(Vec::new, |got| {
+        let has = |id: &str| got.iter().any(|(i, o)| i == id && string(o, "trigger_description").is_none_or(|t| !t.is_empty()));
+        list.iter().map(|(id, ..)| id.clone()).filter(|id| !has(id)).collect()
+    }));
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for m in pressed {

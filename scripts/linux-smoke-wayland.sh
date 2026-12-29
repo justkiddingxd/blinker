@@ -2,7 +2,9 @@
 # blinker in a Wayland session: sway without a screen of its own, a picture of
 # everything through grim, the capture's window through XWayland.
 #   scripts/linux-smoke-wayland.sh <blinker> <out folder>
-# Needs: sway xwayland grim
+# Needs: sway xwayland grim, python3-dbus and python3-gi for the stand-in
+# portal, gsettings with GNOME's schemas for its shortcuts
+here=$(dirname "$(realpath "$0")")
 set -uo pipefail
 if [ -z "${BLINKER_SMOKE_INSIDE:-}" ]; then
   export BLINKER_SMOKE_INSIDE=1
@@ -36,10 +38,42 @@ if [ -n "$f" ]; then echo "ok    the whole screen, saved"; cp "$f" "$out/20-wayl
 grim "$out/21-wayland-toast.png"; sleep 5
 "$bin" --capture; sleep 4
 grim "$out/22-wayland-overlay.png"
-"$bin" --settings >>"$out/tray-wayland.txt" 2>&1 & sleep 4
+"$bin" --settings hotkeys >>"$out/tray-wayland.txt" 2>&1 & sleep 4
 grim "$out/23-wayland-settings.png"
+check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; failed=1; fi; }
+bad="$XDG_CACHE_HOME/Blinker/hotkeys-failed.txt"
+check "no portal: the settings know the desktop gives no keys" 'grep -qx "!none" "$bad"'
 "$bin" --quit; sleep 2
 if pgrep -x blinker >/dev/null; then echo "FAIL  it quits"; failed=1; else echo "ok    it quits"; fi
+
+# a desktop with a portal that wants to know who asks
+python3 "$here/linux-portal.py" >"$out/portal.txt" 2>&1 & portal=$!
+sleep 1.5
+"$bin" --background >>"$out/tray-wayland.txt" 2>&1 & sleep 4
+cat "$out/portal.txt"
+check "portal: it takes blinker's name" 'grep -q "^registered blinker" "$out/portal.txt"'
+check "portal: the keys are asked for" 'grep -qx "asked for capture Print" "$out/portal.txt"'
+check "portal: only the key it didn't give is marked" '[ "$(cat "$bad")" = "Shift+PrintScreen" ]'
+before=$(find "$home/shots" -name '*.png' | wc -l)
+python3 "$here/linux-portal.py" press screen; sleep 3
+check "portal: a pressed key takes a picture" '[ "$(find "$home/shots" -name "*.png" | wc -l)" -gt "$before" ]'
+"$bin" --quit; sleep 2; kill $portal; sleep 0.5
+
+# GNOME before 48: no such portal, the keys go among its own shortcuts
+export XDG_CURRENT_DESKTOP=ubuntu:GNOME
+media=org.gnome.settings-daemon.plugins.media-keys
+mine=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings
+gsettings set $media custom-keybindings "['$mine/custom0/']"
+"$bin" --background >>"$out/tray-wayland.txt" 2>&1 & sleep 5
+list=$(gsettings get $media custom-keybindings); echo "$list"; echo "marked: $(tr '\n' ' ' < "$bad")"
+record=$(grep -o "$mine/blinker-record[^']*" <<<"$list" | head -n 1)
+check "gnome: the keys are among its shortcuts, the user's stays" '[ -n "$record" ] && [[ "$list" == *"$mine/custom0/"* ]]'
+check "gnome: the combination" '[ "$(gsettings get $media.custom-keybinding:$record binding)" = "'"'<Control><Shift>Print'"'" ]'
+command=$(gsettings get $media.custom-keybinding:$record command); echo "$command"
+check "gnome: the command" '[[ "$command" == *"$bin"*" --record"* ]]'
+check "gnome: a key the desktop has itself is marked and left alone" 'grep -qx PrintScreen "$bad" && ! grep -q blinker-capture <<<"$list"'
+"$bin" --quit; sleep 3
+check "gnome: they go when blinker quits" '[ "$(gsettings get $media custom-keybindings)" = "['"'$mine/custom0/'"']" ]'
 cp "$log" "$out/blinker-wayland.log"; cat "$log"
 # this desktop has no portal and the runner no gstreamer: said in the log
 grep -vE ' error: (hotkeys|not installed): ' "$log" | grep ' error: ' && failed=1

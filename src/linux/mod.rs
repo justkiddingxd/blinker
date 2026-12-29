@@ -9,6 +9,7 @@
 #![allow(dead_code)]
 
 pub mod ffmpeg;
+pub mod gnome;
 pub mod portal;
 pub mod vk;
 pub mod x;

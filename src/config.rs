@@ -849,6 +849,11 @@ pub fn modified() -> Option<std::time::SystemTime> {
     std::fs::metadata(config_path()).and_then(|m| m.modified()).ok()
 }
 
+/// Among the failed hotkeys: the desktop gives programs none at all (some on
+/// Wayland), or the user said no to its question.
+pub const KEYS_NONE: &str = "!none";
+pub const KEYS_REFUSED: &str = "!refused";
+
 fn failed_hotkeys_path() -> PathBuf {
     cache_dir().join("hotkeys-failed.txt")
 }
