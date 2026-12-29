@@ -4,13 +4,14 @@
 
 # blinker
 
-**A fast, quiet screenshot and screen recording tool for Windows and macOS.**
+**A fast, quiet screenshot and screen recording tool for Windows, macOS and Linux.**
 Capture, annotate and share in a couple of keystrokes. It lives in the tray (the menu bar on a Mac) and stays out of the way.
 
 **English** · [Русский](README.ru.md)
 
 ![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
 ![macOS 14+](https://img.shields.io/badge/macos-14%2B-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
+![Linux](https://img.shields.io/badge/linux-x86__64-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
 ![Rust](https://img.shields.io/badge/rust-2024-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
 ![egui](https://img.shields.io/badge/ui-egui%20%2B%20opengl-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
 
@@ -98,9 +99,11 @@ Windows SmartScreen may warn about an unsigned app: click *More info → Run any
 - **Microphone**, if you record it (needs macOS 15).
 - **Input Monitoring**, only to show key combos in recordings. Clicks are shown without it.
 
+**Linux (x86_64, Ubuntu 20.04 / Debian 11 or newer):** download `blinker-linux-x86_64.tar.gz` from Releases, put `blinker` somewhere it stays (`~/.local/bin`) and run it. Recording needs ffmpeg: `sudo apt install libasound2 ffmpeg curl pulseaudio-utils xdg-utils` (other distributions and Wayland are in the archive's readme). It works best in X11; in a Wayland session captures, recording and hotkeys go through the desktop's own prompts.
+
 ## Build
 
-You need [Rust](https://rustup.rs) (stable, edition 2024) and Windows 10 1903+ or Windows 11, or macOS 14+ with the Xcode command line tools (`xcode-select --install`).
+You need [Rust](https://rustup.rs) (stable, edition 2024) and Windows 10 1903+ or Windows 11, or macOS 14+ with the Xcode command line tools (`xcode-select --install`), or Linux with `build-essential cmake pkg-config libasound2-dev libclang-dev`.
 
 ```bash
 git clone https://github.com/justkiddingxd/blinker
@@ -119,7 +122,7 @@ blinker.exe picture.png      open an image in the editor
 
 Settings live in `%APPDATA%\Blinker\config.toml`.
 
-**Releases:** push a tag like `v0.2.0` (the same as `version` in `Cargo.toml`) and GitHub Actions builds `blinker.exe`, `Blinker.dmg` and `Blinker-macos.zip` and attaches them to the release (`.github/workflows/release.yml`; the Mac certificate comes from the `BLINKER_P12_BASE64` / `BLINKER_P12_PASSWORD` secrets). Running apps see the new version in settings and update themselves in one click.
+**Releases:** push a tag like `v0.2.0` (the same as `version` in `Cargo.toml`) and GitHub Actions builds `blinker.exe`, `Blinker.dmg`, `Blinker-macos.zip` and `blinker-linux-x86_64.tar.gz` and attaches them to the release (`.github/workflows/release.yml`; the Mac certificate comes from the `BLINKER_P12_BASE64` / `BLINKER_P12_PASSWORD` secrets). Running apps see the new version in settings and update themselves in one click.
 
 On a Mac, `scripts/macos-app.sh` builds `target/release/Blinker.app`, `Blinker.dmg` and a zip of it (`UNIVERSAL=1` for Apple silicon + Intel). The dmg window is laid out by [dmgbuild](https://github.com/dmgbuild/dmgbuild), which the script installs into `target/dmgbuild`; its background is drawn by `scripts/dmg-background.swift`. Run `scripts/macos-signing.sh` once before: it makes a signing certificate in its own keychain, and every build signed with it keeps the Screen Recording permission (signed ad hoc, each build has to be allowed again). Back up the `.p12` it prints, since a new certificate means every user allows recording again. The same flags work on the binary inside, `Blinker.app/Contents/MacOS/blinker`. Settings live in `~/Library/Application Support/Blinker/config.toml`, captures go to `~/Pictures/Blinker`. The capture overlay is a window on every display (each Mac display has its own space); a selection stays within one display.
 
@@ -154,6 +157,7 @@ X-Blinker-Markers: <percent-encoded [{"t": 12.5, "text": "…"}]>   (videos with
 | `sharex.rs` | bringing over ShareX settings |
 | `site/` | [blinker.cool](https://blinker.cool): downloads and the Mac guide (static; a push to `main` deploys it, `.github/workflows/site.yml`) |
 | `mac/` | the macOS build: the same platform API over AppKit, ScreenCaptureKit, AVFoundation and Carbon hotkeys (`mac/native/*.m`, built by `build.rs`) |
+| `linux/` | the Linux build: the same platform API over X11, the desktop portal and ffmpeg (tried out on a virtual screen by `scripts/linux-smoke.sh`, `.github/workflows/linux.yml`) |
 
 ## License
 

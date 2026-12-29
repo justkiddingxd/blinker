@@ -4,13 +4,14 @@
 
 # blinker
 
-**Быстрая и тихая программа для скриншотов и записи экрана в Windows и macOS.**
+**Быстрая и тихая программа для скриншотов и записи экрана в Windows, macOS и Linux.**
 Снять, разметить и отправить можно за пару нажатий. Живёт в трее (на маке — в строке меню) и не мешает.
 
 [English](README.md) · **Русский**
 
 ![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
 ![macOS 14+](https://img.shields.io/badge/macos-14%2B-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
+![Linux](https://img.shields.io/badge/linux-x86__64-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
 ![Rust](https://img.shields.io/badge/rust-2024-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
 ![egui](https://img.shields.io/badge/ui-egui%20%2B%20opengl-1c1c1a?style=flat-square&labelColor=1c1c1a&color=2b2a27)
 
@@ -98,9 +99,11 @@ Windows SmartScreen может ругнуться на неподписанну�
 - **Микрофон**, если записываешь его (нужна macOS 15).
 - **Мониторинг ввода**, только чтобы показывать сочетания клавиш в записи. Клики видны и без него.
 
+**Linux (x86_64, Ubuntu 20.04 / Debian 11 и новее):** скачай `blinker-linux-x86_64.tar.gz` в Releases, положи `blinker` в постоянное место (`~/.local/bin`) и запусти. Для записи нужен ffmpeg: `sudo apt install libasound2 ffmpeg curl pulseaudio-utils xdg-utils` (другие дистрибутивы и Wayland — в README внутри архива). Лучше всего работает в X11; в сессии Wayland снимки, запись и клавиши идут через запросы рабочего стола.
+
 ## Сборка
 
-Нужен [Rust](https://rustup.rs) (stable, edition 2024) и Windows 10 1903+ или Windows 11, либо macOS 14+ с инструментами командной строки Xcode (`xcode-select --install`).
+Нужен [Rust](https://rustup.rs) (stable, edition 2024) и Windows 10 1903+ или Windows 11, либо macOS 14+ с инструментами командной строки Xcode (`xcode-select --install`), либо Linux с пакетами `build-essential cmake pkg-config libasound2-dev libclang-dev`.
 
 ```bash
 git clone https://github.com/justkiddingxd/blinker
@@ -119,7 +122,7 @@ blinker.exe picture.png      открыть картинку в редактор
 
 Настройки хранятся в `%APPDATA%\Blinker\config.toml`.
 
-**Релизы:** отправь тег вида `v0.2.0` (тот же, что `version` в `Cargo.toml`), и GitHub Actions соберёт `blinker.exe`, `Blinker.dmg` и `Blinker-macos.zip` и приложит их к релизу (`.github/workflows/release.yml`; маковский сертификат берётся из секретов `BLINKER_P12_BASE64` / `BLINKER_P12_PASSWORD`). Запущенные копии увидят новую версию в настройках и обновятся в один клик.
+**Релизы:** отправь тег вида `v0.2.0` (тот же, что `version` в `Cargo.toml`), и GitHub Actions соберёт `blinker.exe`, `Blinker.dmg`, `Blinker-macos.zip` и `blinker-linux-x86_64.tar.gz` и приложит их к релизу (`.github/workflows/release.yml`; маковский сертификат берётся из секретов `BLINKER_P12_BASE64` / `BLINKER_P12_PASSWORD`). Запущенные копии увидят новую версию в настройках и обновятся в один клик.
 
 На маке `scripts/macos-app.sh` собирает `target/release/Blinker.app`, `Blinker.dmg` и zip с ним (`UNIVERSAL=1` — для Apple silicon и Intel сразу). Окно dmg раскладывает [dmgbuild](https://github.com/dmgbuild/dmgbuild), скрипт сам ставит его в `target/dmgbuild`; фон рисует `scripts/dmg-background.swift`. Перед первой сборкой один раз запусти `scripts/macos-signing.sh`: он создаёт сертификат подписи в отдельной связке ключей, и все подписанные им сборки сохраняют разрешение на запись экрана (с подписью ad hoc каждую сборку приходится разрешать заново). Сохрани копию `.p12`, путь к которому он выведет: с новым сертификатом всем пользователям придётся разрешать запись снова. Те же флаги работают у файла внутри, `Blinker.app/Contents/MacOS/blinker`. Настройки лежат в `~/Library/Application Support/Blinker/config.toml`, снимки — в `~/Pictures/Blinker`. Оверлей выделения — отдельное окно на каждом дисплее (у каждого дисплея на маке своё пространство); выделение — в пределах одного дисплея.
 
@@ -154,6 +157,7 @@ X-Blinker-Markers: <percent-encoded [{"t": 12.5, "text": "…"}]>   (видео 
 | `sharex.rs` | перенос настроек из ShareX |
 | `site/` | [blinker.cool](https://blinker.cool): скачивание и гайд для мака (статика; пуш в `main` сам выкладывает её на сервер, `.github/workflows/site.yml`) |
 | `mac/` | сборка для macOS: тот же платформенный слой поверх AppKit, ScreenCaptureKit, AVFoundation и хоткеев Carbon (`mac/native/*.m`, собирает `build.rs`) |
+| `linux/` | сборка для Linux: тот же платформенный слой поверх X11, портала рабочего стола и ffmpeg (её проверяет на виртуальном экране `scripts/linux-smoke.sh`, `.github/workflows/linux.yml`) |
 
 ## Лицензия
 

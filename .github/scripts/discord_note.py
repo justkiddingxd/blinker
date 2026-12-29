@@ -2,7 +2,7 @@
 (release.yml): a release that came out, or a build that passed or broke.
 
 Prints the message as JSON. Reads the run from the environment: GITHUB_*,
-WIN / MAC / REL (the jobs' results), RUN_URL. `--preview` prints every kind
+WIN / MAC / LINUX / REL (the jobs' results), RUN_URL. `--preview` prints every kind
 of note instead (a list), made up, to look at them.
 """
 
@@ -66,7 +66,7 @@ def release_note(repo, tag, groups):
                 "description": "\n".join(f"• {heading}" for heading, _ in groups) + f"\n\n[What's new in {v}]({page})",
                 "color": COLORS["release"],
                 "thumbnail": {"url": LOGO},
-                "footer": {"text": f"{tag} · Windows & macOS"},
+                "footer": {"text": f"{tag} · Windows, macOS & Linux"},
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
         ],
@@ -79,6 +79,7 @@ def release_note(repo, tag, groups):
                     button("Update", f"{SITE}/update"),
                     button("Windows", f"{files}/blinker.exe"),
                     button("macOS", f"{files}/Blinker.dmg"),
+                    button("Linux", f"{files}/blinker-linux-x86_64.tar.gz"),
                 ],
             }
         ],
@@ -116,13 +117,13 @@ def commit_line():
 def note():
     env = os.environ
     repo, ref = env["GITHUB_REPOSITORY"], env["GITHUB_REF_NAME"]
-    win, mac, rel = env.get("WIN", ""), env.get("MAC", ""), env.get("REL", "skipped")
+    win, mac, linux, rel = env.get("WIN", ""), env.get("MAC", ""), env.get("LINUX", ""), env.get("REL", "skipped")
     tagged = env.get("GITHUB_REF_TYPE") == "tag"
     if tagged and rel == "success":
         return release_note(repo, ref, english_notes(ref.lstrip("v")))
     what = f"Release {ref}" if tagged else f"Build · {ref}"
-    results = [("Windows", win), ("macOS", mac)] + ([("Release", rel)] if tagged else [])
-    states = {win, mac, rel if tagged else "success"}
+    results = [("Windows", win), ("macOS", mac), ("Linux", linux)] + ([("Release", rel)] if tagged else [])
+    states = {win, mac, linux, rel if tagged else "success"}
     kind = "passed" if states == {"success"} else "cancelled" if "cancelled" in states and "failure" not in states else "failed"
     return build_note(kind, what, commit_line(), results, env["RUN_URL"])
 
@@ -132,10 +133,10 @@ def preview():
     commit = "`fa72ec3` blinker 0.4.1: clip editor cuts, subtitles from speech"
     return [
         ("release is out", release_note(repo, "v0.4.1", english_notes("0.4.1"))),
-        ("manual build passed", build_note("passed", "Build · main", commit, [("Windows", "success"), ("macOS", "success")], run)),
-        ("release failed", build_note("failed", "Release v0.4.1", commit, [("Windows", "success"), ("macOS", "failure"), ("Release", "skipped")], run)),
-        ("manual build failed", build_note("failed", "Build · main", commit, [("Windows", "failure"), ("macOS", "success")], run)),
-        ("release cancelled", build_note("cancelled", "Release v0.4.1", commit, [("Windows", "cancelled"), ("macOS", "cancelled"), ("Release", "skipped")], run)),
+        ("manual build passed", build_note("passed", "Build · main", commit, [("Windows", "success"), ("macOS", "success"), ("Linux", "success")], run)),
+        ("release failed", build_note("failed", "Release v0.4.1", commit, [("Windows", "success"), ("macOS", "failure"), ("Linux", "success"), ("Release", "skipped")], run)),
+        ("manual build failed", build_note("failed", "Build · main", commit, [("Windows", "failure"), ("macOS", "success"), ("Linux", "success")], run)),
+        ("release cancelled", build_note("cancelled", "Release v0.4.1", commit, [("Windows", "cancelled"), ("macOS", "cancelled"), ("Linux", "cancelled"), ("Release", "skipped")], run)),
     ]
 
 

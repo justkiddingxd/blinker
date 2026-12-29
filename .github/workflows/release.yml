@@ -1,9 +1,10 @@
-# A tag like v0.2.0 builds blinker for Windows and macOS and puts the files in
+# A tag like v0.2.0 builds blinker for Windows, macOS and Linux and puts the files in
 # the GitHub release of that tag (made if missing):
 #
 #   blinker.exe          Windows
 #   Blinker.dmg          macOS: opens to Blinker.app and Applications
 #   Blinker-macos.zip    macOS: the same app, for the built-in updater
+#   blinker-linux-x86_64.tar.gz   Linux: the program and a readme
 #
 # The Mac app is signed with the certificate from scripts/macos-signing.sh,
 # so users keep the Screen Recording permission across updates. Repository
@@ -16,7 +17,8 @@
 # CHANGELOG.md. Last,
 # blinker.cool/version.json gets the new version (the apps' update check).
 #
-# "Run workflow" by hand builds the files without releasing them.
+# "Run workflow" by hand builds the files without releasing them (and says so
+# in Discord, unless "note" is off).
 
 name: release
 
@@ -24,6 +26,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      note:
+        description: Post the result in Discord
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -99,8 +106,33 @@ jobs:
             target/release/Blinker-macos.zip
           if-no-files-found: error
 
+  # tried out on a screen of its own by linux.yml
+  linux:
+    runs-on: ubuntu-latest
+    # an old glibc: the program runs on everything newer
+    container: ubuntu:20.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake pkg-config libasound2-dev libclang-dev clang
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        run: bash scripts/linux-package.sh target/release/blinker
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: target/linux/blinker-linux-x86_64.tar.gz
+          if-no-files-found: error
+
   release:
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
@@ -163,8 +195,8 @@ jobs:
   # Repository secret DISCORD_BOT_TOKEN: the bot's token (it must be able to
   # post in the channel). Without it the note is skipped.
   discord:
-    needs: [windows, macos, release]
-    if: always()
+    needs: [windows, macos, linux, release]
+    if: always() && (github.event_name != 'workflow_dispatch' || inputs.note)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -174,6 +206,7 @@ jobs:
           CHANNEL: "1563174255905083504"
           WIN: ${{ needs.windows.result }}
           MAC: ${{ needs.macos.result }}
+          LINUX: ${{ needs.linux.result }}
           REL: ${{ needs.release.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |

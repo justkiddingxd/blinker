@@ -25,6 +25,10 @@ Each version's section has a Russian half, `---`, then an English one: the app s
 - Если кодировщик повтора пришлось открыть заново, это делается в стороне: под игрой это могло занять до 24 секунд, и всё это время кадры стояли.
 - В журнале раз в минуту видно, как идёт запись: сколько кадров пришло, ушло и пропало.
 
+**Linux**
+- Первая версия для Linux (x86_64, Ubuntu 20.04 и новее): снимки, запись, GIF, повтор, редакторы, трей и горячие клавиши. Для видео нужен ffmpeg из пакетов системы, для распознавания текста — tesseract; остальное в README внутри архива.
+- Лучше всего работает в X11. В Wayland снимки, запись и клавиши идут через запросы рабочего стола, отдельное окно там не записать.
+
 ---
 
 **Video editor**
@@ -47,6 +51,10 @@ Each version's section has a Russian half, `---`, then an English one: the app s
 - Windows: blinker no longer crashes in NVIDIA's driver during a game with the replay on, and its work on the graphics card waits less behind the game's (done in 0.4.9, which never came out).
 - When the replay's encoder has to be opened again, that happens on the side: under a game it could take up to 24 seconds, and the frames stood still all that time.
 - Once a minute the log says how the recording is going: how many frames came in, went out and were lost.
+
+**Linux**
+- The first version for Linux (x86_64, Ubuntu 20.04 and newer): captures, recording, GIF, the replay, both editors, the tray and hotkeys. Video needs ffmpeg from your system's packages, text recognition needs tesseract; the readme in the archive has the rest.
+- It works best in X11. In Wayland captures, recording and hotkeys go through the desktop's own prompts, and a single window can't be recorded there.
 
 ## 0.4.9
 
